@@ -138,7 +138,84 @@ else()
         ${TARGETCORE_IOCP_SOURCE})
 endif()
 
+# ---------------------------------------------------------------------------
+# p2pcng_ec -- the P-256 classes (EcdhP256, EcdsaP256) on OpenSSL (plan T1c).
+#
+# An INTERFACE target, so every target that compiles the p2pcng sources directly
+# (targetcore, targetcore_static, crypto_kat, seal_interop, MscsUnitTests'
+# crypto_bench) gets the same three things by linking it: the source
+# P2PCngCrypto_ec_openssl.cpp, the define P2PCNG_EC_OPENSSL that compiles the
+# CNG versions out of P2PCngCrypto.cpp, and libcrypto.
+#
+# Linux: always; it is the code libtargetcore.so has always run, moved to its
+# own TU. Windows: TARGETCORE_EC_BACKEND=openssl (default) or cng (the old CNG
+# classes, kept for A/B measurement). CNG's P-256 was 2-5x slower than OpenSSL's
+# on the same CPU (progress, T1c). AES-GCM, SHA-256, HMAC, HKDF and the RNG stay
+# on CNG either way.
+#
+# Windows OpenSSL comes from vcpkg.json beside this file, installed by
+#     vcpkg install --triplet x64-windows-static-md
+# into vcpkg_installed\ (git-ignored). Static libcrypto, dynamic CRT (/MD, /MDd,
+# matching MFC), linked INTO Targetcore.dll: nothing new ships beside the DLL.
+# No vcpkg toolchain file, deliberately -- the solution build is shared, and an
+# explicit imported target with a debug and a release library is all this needs.
+# ---------------------------------------------------------------------------
+if(WIN32)
+    set(TARGETCORE_EC_BACKEND openssl CACHE STRING "Windows P-256 backend: openssl | cng")
+    set_property(CACHE TARGETCORE_EC_BACKEND PROPERTY STRINGS openssl cng)
+    if(NOT TARGETCORE_EC_BACKEND MATCHES "^(openssl|cng)$")
+        message(FATAL_ERROR "TARGETCORE_EC_BACKEND must be openssl or cng, not '${TARGETCORE_EC_BACKEND}'")
+    endif()
+else()
+    set(TARGETCORE_EC_BACKEND openssl)
+endif()
+
+if(TARGETCORE_EC_BACKEND STREQUAL "openssl")
+    if(WIN32)
+        set(TARGETCORE_OPENSSL_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/x64-windows-static-md
+            CACHE PATH "OpenSSL prefix for the Windows P-256 backend (vcpkg x64-windows-static-md)")
+        set(_ossl_rel ${TARGETCORE_OPENSSL_ROOT}/lib/libcrypto.lib)
+        set(_ossl_dbg ${TARGETCORE_OPENSSL_ROOT}/debug/lib/libcrypto.lib)
+        if(NOT EXISTS ${_ossl_rel} OR NOT EXISTS ${_ossl_dbg}
+           OR NOT EXISTS ${TARGETCORE_OPENSSL_ROOT}/include/openssl/evp.h)
+            message(FATAL_ERROR
+                "Targetcore: OpenSSL not found at ${TARGETCORE_OPENSSL_ROOT}.\n"
+                "Install it from Targetcore\\vcpkg.json (VS 2026 ships vcpkg):\n"
+                "  cd Targetcore\n"
+                "  \"%VSINSTALLDIR%VC\\vcpkg\\vcpkg.exe\" install --triplet x64-windows-static-md\n"
+                "or configure with -DTARGETCORE_EC_BACKEND=cng.")
+        endif()
+        if(NOT TARGET targetcore_openssl_crypto)
+            add_library(targetcore_openssl_crypto STATIC IMPORTED GLOBAL)
+            set_target_properties(targetcore_openssl_crypto PROPERTIES
+                IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
+                IMPORTED_LOCATION_RELEASE ${_ossl_rel}
+                IMPORTED_LOCATION_DEBUG ${_ossl_dbg}
+                MAP_IMPORTED_CONFIG_RELWITHDEBINFO RELEASE
+                MAP_IMPORTED_CONFIG_MINSIZEREL RELEASE
+                INTERFACE_INCLUDE_DIRECTORIES ${TARGETCORE_OPENSSL_ROOT}/include
+                # What a static libcrypto needs from Windows itself.
+                INTERFACE_LINK_LIBRARIES "ws2_32;crypt32;advapi32;user32")
+        endif()
+        set(_ossl_target targetcore_openssl_crypto)
+    else()
+        find_package(OpenSSL REQUIRED)
+        set(_ossl_target OpenSSL::Crypto)
+    endif()
+    add_library(p2pcng_ec INTERFACE)
+    target_sources(p2pcng_ec INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/P2PCngCrypto_ec_openssl.cpp)
+    target_compile_definitions(p2pcng_ec INTERFACE P2PCNG_EC_OPENSSL)
+    target_link_libraries(p2pcng_ec INTERFACE ${_ossl_target})
+    message(STATUS "Targetcore: P-256 backend openssl")
+else()
+    add_library(p2pcng_ec INTERFACE)
+    message(STATUS "Targetcore: P-256 backend cng")
+endif()
+
 add_library(targetcore SHARED ${TARGETCORE_SOURCES})
+# PRIVATE: a SHARED library's private dependencies are not part of its export, and
+# libcrypto is linked INTO Targetcore.dll / libtargetcore.so's own DT_NEEDED.
+target_link_libraries(targetcore PRIVATE p2pcng_ec)
 target_compile_features(targetcore PUBLIC cxx_std_23)
 target_include_directories(targetcore PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -228,6 +305,10 @@ if(MSCS_BUILD_STATIC_LIBS)
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
     target_link_libraries(targetcore_static PUBLIC msgcore_static p2pplatform)
+    # PRIVATE on an archive: its sources and define stay here, its libcrypto
+    # reaches whatever links the archive (as $<LINK_ONLY:>), which is what an
+    # archive's consumer needs.
+    target_link_libraries(targetcore_static PRIVATE p2pcng_ec)
     target_compile_definitions(targetcore_static PUBLIC Targetcore_STATIC)
     target_compile_definitions(targetcore_static PRIVATE _UNICODE UNICODE)
     if(WIN32)
@@ -288,7 +369,7 @@ if(NOT WIN32)
         P2PeerSeal.cpp)
     target_include_directories(crypto_kat PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(crypto_kat PRIVATE cxx_std_23)
-    target_link_libraries(crypto_kat PRIVATE OpenSSL::Crypto)
+    target_link_libraries(crypto_kat PRIVATE p2pcng_ec OpenSSL::Crypto)
     add_test(NAME crypto_kat COMMAND crypto_kat)
 
     # seal_interop: crypto_kat proves this backend agrees with ITSELF. This one
@@ -303,7 +384,7 @@ if(NOT WIN32)
         P2PeerSeal.cpp)
     target_include_directories(seal_interop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(seal_interop PRIVATE cxx_std_23)
-    target_link_libraries(seal_interop PRIVATE OpenSSL::Crypto)
+    target_link_libraries(seal_interop PRIVATE p2pcng_ec OpenSSL::Crypto)
     add_test(NAME seal_interop COMMAND seal_interop verify
         ${CMAKE_CURRENT_SOURCE_DIR}/../MscsUnitTests/vectors/seal_windows_cng.vec
         ${CMAKE_CURRENT_SOURCE_DIR}/../MscsUnitTests/vectors/seal_linux_openssl.vec
@@ -409,6 +490,15 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/Targetcore_c.h
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
               ${CMAKE_CURRENT_SOURCE_DIR}/NOTICE
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/licenses/targetcore)
+# Windows with TARGETCORE_EC_BACKEND=openssl: libcrypto is linked INTO
+# Targetcore.dll (plan T1c), so OpenSSL's licence (Apache-2.0) is part of what
+# the binary carries and goes beside it, in its own directory. Linux links the
+# system libcrypto dynamically and ships none of it, as before.
+if(WIN32 AND TARGETCORE_EC_BACKEND STREQUAL "openssl")
+    install(FILES ${TARGETCORE_OPENSSL_ROOT}/share/openssl/copyright
+            DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/licenses/openssl
+            RENAME LICENSE)
+endif()
 
 install(EXPORT TargetcoreTargets
         FILE TargetcoreTargets.cmake

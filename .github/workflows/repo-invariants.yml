@@ -165,7 +165,7 @@ jobs:
   crypto-selftest:
     needs: already-green
     if: needs.already-green.outputs.skip != 'true'
-    name: crypto core self-test (OpenSSL backend, 4 of 30 TUs)
+    name: crypto core self-test (OpenSSL backend, 5 of 31 TUs)
     # Pinned. `ubuntu-latest` migrates to Ubuntu 26 on 2026-10-19
     # (actions/runner-images#14748); a label that changes the image under a
     # green tick changes what the tick means, without a commit to notice.
@@ -184,7 +184,7 @@ jobs:
           openssl version
 
       # No -fpermissive here, deliberately. The legacy TUs need it for their
-      # MSVC-lax member-pointer forms; these four are clean C++23 and must stay
+      # MSVC-lax member-pointer forms; these five are clean C++23 and must stay
       # that way, so a new dependency on the legacy dialect fails this job.
       - name: Build the standalone crypto core
         run: |
@@ -193,6 +193,7 @@ jobs:
               -o crypto_selftest \
               .github/ci/crypto_selftest.cpp \
               P2PCngCrypto_openssl.cpp \
+              P2PCngCrypto_ec_openssl.cpp \
               P2PIdentityStore.cpp \
               P2PAuthLogin.cpp \
               P2PeerSeal.cpp \
@@ -227,10 +228,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # A stub OpenSSL prefix, for the same reason the siblings are stubs: the
+      # default Windows P-256 backend (plan T1c, TARGETCORE_EC_BACKEND=openssl)
+      # checks that libcrypto is installed, and a configure-only job links
+      # nothing. Empty files pass the existence check, so the openssl branch of
+      # CMakeLists.txt is still the one parsed. The real libraries are built and
+      # linked by solution-build.yml.
+      - name: Stub OpenSSL prefix (configure only)
+        shell: bash
+        run: |
+          r="${RUNNER_TEMP}/openssl-stub"
+          mkdir -p "$r/lib" "$r/debug/lib" "$r/include/openssl" "$r/share/openssl"
+          touch "$r/lib/libcrypto.lib" "$r/debug/lib/libcrypto.lib" \
+                "$r/include/openssl/evp.h" "$r/share/openssl/copyright"
+
       - name: Configure against stub sibling targets
         run: >
           cmake -S .github/ci/parse-check -B ${{ runner.temp }}/parse-check
           -G "Visual Studio 18 2026" -A x64
+          "-DTARGETCORE_OPENSSL_ROOT=${{ runner.temp }}/openssl-stub"
 
       # There is no build step and there must never be one: the stub sibling
       # targets are empty INTERFACE libraries, so the generated project cannot

@@ -47,5 +47,18 @@ The Linux build additionally uses:
     OpenSSL 3 (libcrypto)               - Apache License 2.0.
     liburing                            - LGPL-2.1 / MIT dual licence.
 
+The Windows x64 build (since 3.13.0) additionally uses:
+
+    OpenSSL 3 (libcrypto)               - Apache License 2.0.
+                                          Linked STATICALLY into
+                                          Targetcore.dll and into the
+                                          DebugLib / ReleaseLib archives,
+                                          for the P-256 key agreement and
+                                          signatures. Pinned by vcpkg.json.
+                                          A binary that carries it must be
+                                          accompanied by OpenSSL's licence;
+                                          `cmake --install` places it in
+                                          share/licenses/openssl/LICENSE.
+
 These are dependencies, not bundled code. No source from any of them is
 included in this repository.

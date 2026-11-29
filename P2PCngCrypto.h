@@ -40,6 +40,14 @@
 //  Handles are kept as void* so this header pulls in no BCrypt dependency;
 //  <bcrypt.h> is confined to the .cpp.
 //
+//  Backends (one header, one ABI):
+//    EcdhP256, EcdsaP256   P2PCngCrypto_ec_openssl.cpp (OpenSSL) on Linux and,
+//                          since 3.13.0 (plan T1c), on Windows x64; CNG in
+//                          P2PCngCrypto.cpp on Win32 or TARGETCORE_EC_BACKEND=cng.
+//                          The handles hold an EVP_PKEY* or a BCRYPT_KEY_HANDLE.
+//    everything else       P2PCngCrypto.cpp (CNG) on Windows,
+//                          P2PCngCrypto_openssl.cpp on Linux.
+//
 #pragma once
 
 #include <cstddef>

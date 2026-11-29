@@ -297,6 +297,28 @@ jobs:
         with:
           path: mscs/Targetcore
 
+      # OpenSSL for the Windows P-256 backend (plan T1c: TARGETCORE_EC_BACKEND=openssl,
+      # the default). Targetcore/vcpkg.json pins it; the installed tree is cached on
+      # that file's hash, so only a vcpkg.json change rebuilds it (~5 min). VS 2026's
+      # own vcpkg first, the image's VCPKG_INSTALLATION_ROOT as the fallback.
+      - name: Restore OpenSSL (cached on Targetcore/vcpkg.json)
+        id: openssl-cache
+        uses: actions/cache@v4
+        with:
+          path: mscs/Targetcore/vcpkg_installed
+          key: openssl-x64-windows-static-md-${{ hashFiles('mscs/Targetcore/vcpkg.json') }}
+      - name: Install OpenSSL (vcpkg, x64-windows-static-md)
+        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        working-directory: mscs/Targetcore
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -property installationPath
+          $vcpkg = Join-Path $vs 'VC\vcpkg\vcpkg.exe'
+          if (-not (Test-Path $vcpkg)) { $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe' }
+          Write-Host "vcpkg: $vcpkg"
+          & $vcpkg install --triplet x64-windows-static-md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Configure
         run: cmake --preset windows-msvc
         working-directory: mscs

@@ -58,6 +58,27 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.13.0.0, a MINOR on 3.12.0; runs on Msgcore 3.7.1 (gated on 4.0.0). No
+//  API, layout or wire change, but a new build requirement on Windows and
+//  third-party code inside the binary, so it is not a patch.
+//
+//  WINDOWS P-256 ON OPENSSL (p2p_performance T1c). Sizing found Ed25519 SLOWER
+//  than P-256 under OpenSSL on both machines (sign 28.6 vs 19.6 us, verify 89.7
+//  vs 55.9 us, Windows), and CNG's P-256 2-5x slower than OpenSSL's on the same
+//  CPU. So the algorithm stays and the implementation moves: EcdhP256 and
+//  EcdsaP256 left P2PCngCrypto_openssl.cpp for P2PCngCrypto_ec_openssl.cpp,
+//  which Windows x64 now compiles too (TARGETCORE_EC_BACKEND=openssl, the
+//  default; =cng and Win32 keep the CNG classes). libcrypto 3.6.5 comes from
+//  vcpkg.json, static with the dynamic CRT, linked INTO Targetcore.dll; the
+//  DebugLib/ReleaseLib archives carry it. AES-GCM, SHA-256, HMAC, HKDF and the
+//  RNG stay on CNG. A TLS callback calls OPENSSL_thread_stop on thread exit
+//  (without it a static libcrypto lost 7.6 KB per exited thread). The bytes
+//  are the ones Linux has always sent; seal_interop is green both ways. RESULT,
+//  Windows: crypto_bench seal -70%, open -54%; perf_fanout chain 4 over TCP,
+//  posture D: CPU per message -56%, throughput +163%; posture C -42% / +132%.
+//
+//  BELOW IS THE 3.12.0 RATIONALE.
+//
 //  3.12.0.0, a MINOR on 3.11.3; runs on Msgcore 3.7.1 (gated on 4.0.0). It
 //  adds API surface and a sealed-body version, so it is not a patch.
 //
@@ -834,24 +855,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
-#define TARGETCORE_VERSION_MINOR  12
+#define TARGETCORE_VERSION_MINOR  13
 #define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,12,0,0
+#define TARGETCORE_VERSION_COMMAS 3,13,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.12.0.0"
+#define TARGETCORE_VERSION_STRING "3.13.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x030C0000 is 3.12.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x030D0000 is 3.13.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x030C0000
+#define TARGETCORE_VERSION_HEX    0x030D0000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -867,7 +888,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.12.0.0"
+#define TARGETCORE_VERSION_STRINGW L"3.13.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

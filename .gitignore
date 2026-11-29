@@ -51,3 +51,7 @@ probe*.xml
 ctest-*.xml
 asan-*.xml
 tsan-*.xml
+
+# OpenSSL for the Windows P-256 backend (plan T1c): `vcpkg install` against
+# vcpkg.json fills this. Built output, never committed.
+vcpkg_installed/

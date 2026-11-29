@@ -330,7 +330,12 @@ independent of `RequireAuth` — the two compose, and neither substitutes for th
 
 **The crypto is `P2PCngCrypto`:** AES-256-GCM (AEAD), ECDH and ECDSA on NIST P-256, and HKDF-SHA256,
 over **CNG/BCrypt** on Windows and **OpenSSL 3** on Linux, wire-compatible between the two and
-covered by cross-backend known-answer tests.
+covered by cross-backend known-answer tests. **Since 3.13.0 the P-256 half (`EcdhP256`,
+`EcdsaP256`) runs on OpenSSL on Windows x64 too**, statically linked into the DLL: CNG's P-256 was
+2–5× slower than OpenSSL's on the same CPU, and on Windows sealing a message got 70% cheaper and
+opening one 54% (`crypto_bench`, `p2p_performance` T1c). AES-GCM, SHA-256, HMAC, HKDF and the RNG
+stay on CNG. The bytes on the wire are the ones a Linux peer has always sent. `TARGETCORE_EC_BACKEND=cng`
+(CMake) brings back the old classes; Win32 always uses them.
 
 **The legacy crypto has been deleted.** `DHKeyXChanger` (Diffie–Hellman over the `Buint`
 big-integer type) and `Rijndael` predated the modernisation and were never reachable — neither
@@ -372,6 +377,15 @@ model is IOCP end to end. See [Architecture(IOCP).md](<Architecture(IOCP).md>).
 - C++23 (`/std:c++latest`), C17
 - MFC (built as a **dynamic MFC extension DLL**, `_AFXEXT`)
 - Windows SDK 10 — links `ws2_32`, `MsWsock`, `Propsys`, `comsuppw`, `bcrypt`, `ncrypt`
+- **OpenSSL 3** (libcrypto, static, x64; since 3.13.0) for the P-256 classes, pinned by
+  [`vcpkg.json`](vcpkg.json). VS 2026 ships vcpkg, so one command installs it into the git-ignored
+  `vcpkg_installed\` here, where both build systems look:
+  ```bat
+  cd Targetcore
+  "%VSINSTALLDIR%VC\vcpkg\vcpkg.exe" install --triplet x64-windows-static-md
+  ```
+  (from a Developer Command Prompt; the first install takes ~5 minutes). Nothing new ships beside
+  the DLL. A missing install fails the configure or the build with this command in the message.
 - Minimum target: **Windows 8.1**. Pinned deliberately: `P2PCngCrypto` derives the ECDH shared
   secret with `BCRYPT_KDF_RAW_SECRET`, which `bcrypt.h` gates on `NTDDI_WINBLUE`.
 
@@ -626,6 +640,11 @@ into an archive rather than a DLL; everything above about the sibling bindings a
 unchanged. The import library is emitted to `$(WDMSCS_LIB)`, so that variable must be set for the
 build to complete even once the siblings are in place.
 
+The x64 configurations also need OpenSSL installed from `vcpkg.json` (see *Requirements*); the
+group labelled "T1c OpenSSL" at the end of the `.vcxproj` adds it, and `TargetcoreOpenSslRoot`
+points it at another prefix of the same shape. The `*Lib|x64` archives carry libcrypto inside
+them (the librarian merges it), so a static consumer needs no new input.
+
 ### CMake (in-tree)
 
 The `CMakeLists.txt` here is a component script, not a standalone project — the parent solution
@@ -656,6 +675,7 @@ three repositories, so every consumer staged binaries by hand out of the build t
                        Msgcore_c.h,    Msgcore_version.h
 <prefix>/share/licenses/targetcore/   LICENSE, NOTICE
 <prefix>/share/licenses/msgcore/      LICENSE, NOTICE
+<prefix>/share/licenses/openssl/      LICENSE    (Windows, openssl backend: libcrypto is inside the DLL)
 ```
 
 A consumer writes one line:
@@ -821,7 +841,7 @@ The item and index names, and the limits, are copied from TargetFacade's
 
 ### Reporting the version
 
-The current release is **3.12.0** (tag `v3.12.0`); what changed in each release from 3.4.6 on is
+The current release is **3.13.0** (tag `v3.13.0`); what changed in each release from 3.4.6 on is
 in [RELEASE_NOTES.md](RELEASE_NOTES.md), and what the number *promises* is written down. The
 short form is that
 the flat C ABI — 107 symbols, enumerated and gated — is the covered surface, the C++ classes
@@ -1126,6 +1146,8 @@ Copyright 2000-2026 Ivyware Pty Ltd, Khrustal & Mann
 Some files in this repository are **not** covered by that licence — Microsoft project-template
 and wizard-generated files keep their own notices, and the MFC / Visual C++ runtime / Windows
 SDK components this library links against are licensed separately and are not bundled here.
+Since 3.13.0 a Windows x64 binary **does** carry OpenSSL's libcrypto (Apache-2.0), linked statically;
+its licence must travel with the binary, and `cmake --install` puts it there.
 [NOTICE](NOTICE) lists every one of them.
 
 ---

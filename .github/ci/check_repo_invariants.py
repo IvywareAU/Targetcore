@@ -243,6 +243,16 @@ def check_source_parity() -> None:
         except LookupError:
             break
         lin_s |= cmake_sources(body)
+    # The P-256 classes (plan T1c) reach targetcore through the INTERFACE target
+    # p2pcng_ec, which both platforms link: target_sources(p2pcng_ec INTERFACE ...).
+    m = re.search(r"\btarget_sources\(\s*p2pcng_ec\s+INTERFACE\b([^)]*)\)", cm)
+    if m is None:
+        fail("parity", "target_sources(p2pcng_ec INTERFACE ...) not found in CMakeLists.txt "
+                       "-- the P-256 TU would go unclaimed; update this script")
+    else:
+        ec_s = cmake_sources(m.group(1))
+        win_s |= ec_s
+        lin_s |= ec_s
 
     sibling = {s for s in (win_s | lin_s) if "/" in s}
     win_s -= sibling

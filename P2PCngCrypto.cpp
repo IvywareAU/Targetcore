@@ -97,11 +97,13 @@ namespace p2pcng
         return s_ah[eId];
     }
 
+#ifndef P2PCNG_EC_OPENSSL
     static BCRYPT_ALG_HANDLE SharedAlg ( LPCWSTR pszAlgId )
     {
         return SharedAlgById ( wcscmp ( pszAlgId, BCRYPT_ECDH_P256_ALGORITHM ) == 0
                                ? kAlgEcdh : kAlgEcdsa );
     }
+#endif
 
     // -------------------------------------------------------------------
     //  CSPRNG
@@ -351,6 +353,13 @@ namespace p2pcng
         return true;
     }
 
+    // -------------------------------------------------------------------
+    //  ECDH P-256 / ECDSA P-256 on CNG. Compiled out when P2PCNG_EC_OPENSSL is
+    //  defined (CMake TARGETCORE_EC_BACKEND=openssl, the Windows default since
+    //  plan T1c): P2PCngCrypto_ec_openssl.cpp then provides both classes, the
+    //  same code Linux runs. Kept as the `cng` backend for A/B measurement.
+    // -------------------------------------------------------------------
+#ifndef P2PCNG_EC_OPENSSL
     // -------------------------------------------------------------------
     //  ECDH P-256
     // -------------------------------------------------------------------
@@ -688,6 +697,7 @@ namespace p2pcng
         SecureZeroMemory ( hash, sizeof(hash) );
         return bOk;
     }
+#endif // !P2PCNG_EC_OPENSSL
 
     // -------------------------------------------------------------------
     //  Self-test (known-answer + round-trip)

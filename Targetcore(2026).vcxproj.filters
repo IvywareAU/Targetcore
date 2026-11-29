@@ -93,6 +93,9 @@
     <ClCompile Include="P2PCngCrypto.cpp">
       <Filter>Crypto</Filter>
     </ClCompile>
+    <ClCompile Include="P2PCngCrypto_ec_openssl.cpp">
+      <Filter>Crypto</Filter>
+    </ClCompile>
     <ClCompile Include="P2PIdentityStore.cpp">
       <Filter>Crypto</Filter>
     </ClCompile>

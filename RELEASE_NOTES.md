@@ -3,6 +3,32 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.13.0
+
+A minor release: sealed and signed traffic is much cheaper on Windows. The flat C API, every
+exported class layout and every wire format are unchanged. It needs Msgcore 3.7.1 or later.
+
+- **Windows x64 now does its P-256 key agreement and signatures with OpenSSL instead of CNG.**
+  On the same CPU, CNG's P-256 was 2–5 times slower than OpenSSL's. AES-GCM, SHA-256, HMAC, HKDF
+  and random numbers stay on CNG. Win32 builds keep CNG for everything.
+- **Measured on Windows, on a chain of four hubs over TCP:** with sealing (the default), CPU per
+  message drops by 56%, throughput rises by 163% and latency falls by 43%. With relay signatures
+  only, CPU per message drops by 42% and throughput rises by 132%. Sealing one message costs 70%
+  less and opening one 54% less.
+- **Nothing changes on the wire.** Windows now sends exactly the bytes a Linux peer always has, and
+  hubs on 3.12.0 and earlier, on either platform, talk to 3.13.0 as before.
+- **Building on Windows x64 now needs OpenSSL**, pinned by `vcpkg.json`. Install it once, in the
+  Targetcore directory, from a Developer Command Prompt:
+  `"%VSINSTALLDIR%VC\vcpkg\vcpkg.exe" install --triplet x64-windows-static-md`. Both the CMake
+  build and `Targetcore(2026).vcxproj` use it, and both stop with that command in the message if it
+  is missing. `-DTARGETCORE_EC_BACKEND=cng` builds the old way.
+- **Targetcore.dll contains OpenSSL's libcrypto**, linked statically, so no new file ships beside
+  it. The static `DebugLib` and `ReleaseLib` archives contain it too, so code that links them needs
+  no new input. OpenSSL is Apache-2.0 licensed; `cmake --install` places its licence in
+  `share/licenses/openssl`, and a redistributed binary must carry it.
+- Ed25519 was measured and not adopted: it is slower than P-256 for signing and verifying on both
+  Windows and Linux, and it would have changed the wire format.
+
 ## 3.12.0
 
 A minor release: an optional sealing mode that makes sealed traffic much cheaper. Nothing changes

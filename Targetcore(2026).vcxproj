@@ -519,6 +519,37 @@ copy /Y "$(OutDir)$(TargetName).lib" "$(WDMSCS_LIB)\$(TargetName).lib"</Command>
       <Message>Staging static $(TargetName).lib to $(WDMSCS_LIB)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
+  <!-- T1c OpenSSL (p2p_performance.md): x64 builds take EcdhP256 / EcdsaP256 from
+       OpenSSL, which is 2-5x faster than CNG at P-256 on the same CPU. The rest of
+       the CNG backend is unchanged. Static libcrypto with the dynamic CRT, from
+       vcpkg.json beside this file:
+           vcpkg install - -triplet x64-windows-static-md
+       (VS 2026 ships vcpkg at %VSINSTALLDIR%VC\vcpkg). Set TargetcoreOpenSslRoot
+       to use another prefix of the same shape. Placed after the per-configuration
+       groups so the %(...) below append to them. The DLL links libcrypto in; the
+       DebugLib/ReleaseLib archives carry it (lib.exe merges it), so a static
+       consumer needs no new input either. Mirrors CMake's p2pcng_ec target. -->
+  <PropertyGroup Label="T1c OpenSSL" Condition="'$(Platform)'=='x64'">
+    <TargetcoreOpenSslRoot Condition="'$(TargetcoreOpenSslRoot)'==''">$(MSBuildThisFileDirectory)vcpkg_installed\x64-windows-static-md\</TargetcoreOpenSslRoot>
+    <TargetcoreOpenSslLib Condition="$(Configuration.StartsWith('Debug'))">$(TargetcoreOpenSslRoot)debug\lib\libcrypto.lib</TargetcoreOpenSslLib>
+    <TargetcoreOpenSslLib Condition="!$(Configuration.StartsWith('Debug'))">$(TargetcoreOpenSslRoot)lib\libcrypto.lib</TargetcoreOpenSslLib>
+  </PropertyGroup>
+  <ItemDefinitionGroup Label="T1c OpenSSL" Condition="'$(Platform)'=='x64'">
+    <ClCompile>
+      <PreprocessorDefinitions>P2PCNG_EC_OPENSSL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(TargetcoreOpenSslRoot)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(TargetcoreOpenSslLib);%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Lib>
+      <AdditionalDependencies>$(TargetcoreOpenSslLib);%(AdditionalDependencies)</AdditionalDependencies>
+    </Lib>
+  </ItemDefinitionGroup>
+  <Target Name="TargetcoreCheckOpenSsl" BeforeTargets="ClCompile" Condition="'$(Platform)'=='x64'">
+    <Error Condition="!Exists('$(TargetcoreOpenSslLib)') Or !Exists('$(TargetcoreOpenSslRoot)include\openssl\evp.h')"
+           Text="Targetcore: OpenSSL not found at $(TargetcoreOpenSslRoot). In $(MSBuildThisFileDirectory) run: &quot;%VSINSTALLDIR%VC\vcpkg\vcpkg.exe&quot; install --triplet x64-windows-static-md" />
+  </Target>
   <ItemGroup>
     <!-- DLL-only: DllMain, AfxInitExtensionModule, CDynLinkLibrary and
          P2PresourceState have no meaning in an archive. The file also guards its
@@ -531,6 +562,15 @@ copy /Y "$(OutDir)$(TargetName).lib" "$(WDMSCS_LIB)\$(TargetName).lib"</Command>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseLib|x64'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="P2PCngCrypto.cpp" />
+    <!-- P2PCngCrypto_ec_openssl.cpp: EcdhP256 / EcdsaP256 on OpenSSL (plan T1c).
+         stdafx-free (Linux compiles it too), so no PCH. x64 only: the group
+         "T1c OpenSSL" at the end defines P2PCNG_EC_OPENSSL there. Win32 keeps the
+         CNG classes (vcpkg.json is installed for x64), and an empty object would
+         only earn LNK4221 from the librarian. -->
+    <ClCompile Include="P2PCngCrypto_ec_openssl.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
     <!-- P2PIdentityStore.cpp is deliberately stdafx-free (it compiles standalone
          in the Linux crypto_kat target), so it must not use the PCH. -->
     <ClCompile Include="P2PIdentityStore.cpp">
