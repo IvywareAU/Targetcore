@@ -393,6 +393,106 @@ class  P2PmsgPump;
 //         written together - read without a lock. Other threads' pumps are
 //         still found in the registry, under the locks that keep them alive.
 static thread_local P2PmsgPump *t_pP2PmsgPumpSelf = nullptr;
+
+//
+//  Spin-before-park (p2p_performance P6, F-P6-8/9) - OPT-IN, OFF BY DEFAULT
+//  NOTES: WHY. On the Windows box a pump thread that sleeps in
+//         GetQueuedCompletionStatus is woken ~16 us after its TCP completion is
+//         posted - most of a 49 us loopback round trip - and the power plan does
+//         not move that median (F-P6-9). Polling the same port with a 0 timeout
+//         takes the round trip to ~17 us (F-P6-8). So before a pump PARKS it may
+//         poll for a short budget; a completion - socket I/O or a producer's wake,
+//         which is posted to this same port (PostP2PmsgPump) - that lands inside
+//         the budget is taken without the sleep.
+//       : THE COST is a core. A spinning pump burns CPU while nothing arrives, and
+//         on a box with pumps ~ cores it steals the core its peer needs (S1,
+//         PumpDeploymentTuning.md section 3). Hence opt-in, a cap, and ADAPTIVE.
+//       : WHEN IT PAYS, measured (perf_fanout chain, wsa, posture A): only when
+//         the budget is LONGER than the gap the pump sits idle. A 2-hub chain
+//         idles ~one round trip: 100 us cut lat p50 108 -> 71 us, 50 us did
+//         nothing. A 4-hub chain idles ~a whole trip (~200 us): 20 and 50 us
+//         only cost CPU (+23..43%) and slowed the median.
+//       : THE ADAPTIVE RULE, and why it is a score rather than a run of misses.
+//         The first form stopped after 8 CONSECUTIVE empty budgets - and never
+//         stopped in the 4-hub chain, because every cycle the hub's own SEND
+//         completion lands in a spin and counts as a hit, between the misses.
+//         So a hit takes 1 off the score (floor 0) and a miss adds 2; at
+//         kSpinScoreLimit the spin stops for kSpinSkipParks parks and then tries
+//         again. A budget shorter than the gap - one hit and one miss a cycle -
+//         climbs, and backs off within ~16 messages; one that covers the gap
+//         hits twice a cycle and stays on.
+//       : P2PMSG_SPIN_US, microseconds, resolved once per process. Unset or 0 is
+//         3.13.0's behaviour: the branch below is not entered. Clamped to 1000.
+//         WINDOWS ONLY: ignored elsewhere, refer PumpSpinUsKnob for the Linux
+//         measurement that decided it.
+//       : WINDOWS, measured (6 cores / 12 threads): a 2-hub chain, 100 us, lat
+//         p50 108.5 -> 70.4 us (-35%) for +12% CPU per message, throughput level;
+//         a 4-hub chain, 200 us, 205.5 -> 154.8 us but bimodal and 2.2x the CPU.
+//       : The state is per THREAD, which is per pump (t_pP2PmsgPumpSelf), so it
+//         takes no lock and changes no structure.
+//
+static DWORD PumpSpinUsKnob ( )
+{
+#if !defined(_WIN32)
+    //  WINDOWS ONLY, measured. On the Linux VM (4 vCPU, perf_fanout chain,
+    //  posture A) every budget made latency WORSE - chain 2 p50 150 -> 187 us,
+    //  chain 4 262 -> 361 us at 100 us - for up to 2.3x the CPU: a receive
+    //  completes only when the thread enters the kernel (F-P6-10), so the 0
+    //  timeout poll mostly misses, and the spinners take the cores the work
+    //  needs. So the knob is ignored here and the branch below is never entered:
+    //  behaviour is 3.13.0's. Linux's latency lever is SQPOLL (not exposed)
+    return 0;
+#else
+    static const DWORD s_dwSpinUs = [] () -> DWORD {
+#if defined(_MSC_VER)
+#  pragma warning( push )
+#  pragma warning( disable : 4996 )   // getenv: read-only lookup
+#endif
+        const char *p = std::getenv ( "P2PMSG_SPIN_US" );
+#if defined(_MSC_VER)
+#  pragma warning( pop )
+#endif
+        const unsigned long v = ( p && *p ) ? std::strtoul ( p, nullptr, 10 ) : 0ul;
+        return (DWORD) ( v > 1000ul ? 1000ul : v );
+    } ();
+    return s_dwSpinUs;
+#endif
+}
+static const unsigned kSpinScoreLimit = 16;
+static const unsigned kSpinSkipParks  = 64;
+static thread_local unsigned t_nSpinScore = 0;  // +2 per empty budget, -1 per hit
+static thread_local unsigned t_nSpinSkip  = 0;  // parks left without a spin
+
+//  P2PMSG_SPIN_STATS=1: the process's spin account, printed once at exit.
+//  Touched only when P2PMSG_SPIN_US is on, relaxed - a diagnostic, not a gate.
+static std::atomic<unsigned long long> s_nSpinParks{0}, s_nSpinHits{0}, s_nSpinMiss{0},
+                                       s_nSpinSkipped{0}, s_nSpinHitUs{0};
+static void PumpSpinStatsPrint ( )
+{
+    std::fprintf ( stderr, "[spin] budget=%lu us parks=%llu hits=%llu misses=%llu skipped=%llu"
+                           " hit_wait_avg=%.1f us\n"
+                 , (unsigned long)PumpSpinUsKnob ( ), s_nSpinParks.load ( ), s_nSpinHits.load ( )
+                 , s_nSpinMiss.load ( ), s_nSpinSkipped.load ( )
+                 , s_nSpinHits.load ( ) ? (double)s_nSpinHitUs.load ( ) / (double)s_nSpinHits.load ( )
+                                        : 0.0 );
+}
+static bool PumpSpinStatsOn ( )
+{
+    static const bool s_bOn = [] () -> bool {
+#if defined(_MSC_VER)
+#  pragma warning( push )
+#  pragma warning( disable : 4996 )
+#endif
+        const char *p = std::getenv ( "P2PMSG_SPIN_STATS" );
+#if defined(_MSC_VER)
+#  pragma warning( pop )
+#endif
+        const bool b = p && *p && *p != '0';
+        if ( b ) std::atexit ( PumpSpinStatsPrint );
+        return b;
+    } ();
+    return s_bOn;
+}
 //  The thread-id -> pump registry, with a lock of its OWN.
 //  NOTES: Looked up from every thread - each post, timer and signal resolves
 //         its pump here - and written by pump construction and destruction on
@@ -6059,13 +6159,82 @@ TOP:if ( pP2Pmsg == nullptr )
       //        Drop()ped, and the ON_P2PeerCon_CLOSE notification it posts was
       //        never issued -- so no On_ConClose / On_XCidConClose handler ever
       //        ran for a disconnecting peer on Linux.
-      BOOL bStatus =
-      GetQueuedCompletionStatus ( pP2PmsgPump->m_hIOCP
-                                ,&dwBytes
-                                ,&ulCompletionKey
-                                ,&pOVERLAPPED
-                                , dwTimeout );
-      DWORD dwGQCSerror = bStatus ? ERROR_SUCCESS : GetLastError();
+      //  Spin-before-park: only when this visit would otherwise SLEEP (a
+      //  nonzero timeout) and the knob is on. Refer PumpSpinUsKnob. A poll that
+      //  returns an OVERLAPPED - success or a failed completion alike - is a
+      //  completion and is handled exactly as the blocking call's would be; a
+      //  poll that returns none (WAIT_TIMEOUT) is spun again until the budget
+      //  is gone, and then the blocking call below runs as it always has
+      BOOL  bStatus     = FALSE;
+      DWORD dwGQCSerror = WAIT_TIMEOUT;
+      bool  bSpun       = false;
+      const DWORD dwSpinUs = dwTimeout ? PumpSpinUsKnob ( ) : 0;
+      if ( dwSpinUs )
+      {
+        const bool bStats = PumpSpinStatsOn ( );
+        if ( bStats ) s_nSpinParks.fetch_add ( 1, std::memory_order_relaxed );
+        if ( t_nSpinSkip )
+        {
+          --t_nSpinSkip;
+          if ( bStats ) s_nSpinSkipped.fetch_add ( 1, std::memory_order_relaxed );
+        }
+        else
+        {
+          const auto tBeg = std::chrono::steady_clock::now ( );
+          const auto tEnd = tBeg + std::chrono::microseconds ( dwSpinUs );
+          do
+          {
+            bStatus = GetQueuedCompletionStatus ( pP2PmsgPump->m_hIOCP
+                                                ,&dwBytes
+                                                ,&ulCompletionKey
+                                                ,&pOVERLAPPED
+                                                , 0 );
+            dwGQCSerror = bStatus ? ERROR_SUCCESS : GetLastError();
+            if ( bStatus || pOVERLAPPED )
+            {
+              bSpun = true;
+              break;
+            }
+          }
+          while ( std::chrono::steady_clock::now ( ) < tEnd );
+          if ( bStats )
+          {
+            if ( bSpun )
+            {
+              s_nSpinHits.fetch_add ( 1, std::memory_order_relaxed );
+              s_nSpinHitUs.fetch_add ( (unsigned long long)
+                  std::chrono::duration_cast<std::chrono::microseconds> (
+                      std::chrono::steady_clock::now ( ) - tBeg ).count ( ),
+                  std::memory_order_relaxed );
+            }
+            else
+              s_nSpinMiss.fetch_add ( 1, std::memory_order_relaxed );
+          }
+          if ( bSpun )
+          {
+            if ( t_nSpinScore )
+              --t_nSpinScore;
+          }
+          else if ( ( t_nSpinScore += 2 ) >= kSpinScoreLimit )
+          {
+            t_nSpinScore = 0;
+            t_nSpinSkip  = kSpinSkipParks;
+          }
+        }
+      }
+      if ( !bSpun )
+      {
+        ulCompletionKey = 0;
+        pOVERLAPPED     = 0;
+        dwBytes         = 0;
+        bStatus =
+        GetQueuedCompletionStatus ( pP2PmsgPump->m_hIOCP
+                                  ,&dwBytes
+                                  ,&ulCompletionKey
+                                  ,&pOVERLAPPED
+                                  , dwTimeout );
+        dwGQCSerror = bStatus ? ERROR_SUCCESS : GetLastError();
+      }
 
       dwTimeout = 0;                   // Negate subsequent delay
       //  A completion names an OPERATION, and the OVERLAPPED is the name.  Dispatch

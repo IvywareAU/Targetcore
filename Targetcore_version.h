@@ -58,6 +58,29 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.14.0.0, a MINOR on 3.13.0; runs on Msgcore 3.7.1 (gated on 4.0.0). No
+//  API, layout or wire change; a new opt-in behaviour, so it is not a patch.
+//
+//  SPIN-BEFORE-PARK, WINDOWS ONLY, OFF BY DEFAULT (p2p_performance P6, from
+//  F-P6-8/9: the ~16 us wake per side of a loopback TCP round trip is Windows'
+//  completion path, and no power plan moves its median). P2PMSG_SPIN_US=<us>
+//  (clamped to 1000) makes a pump that is about to sleep in
+//  GetQueuedCompletionStatus poll the same port with a 0 timeout for up to that
+//  long first; a socket completion or a producer's wake inside the budget is
+//  taken without the sleep. ADAPTIVE: +2 per empty budget, -1 per hit; at 16 it
+//  skips 64 parks, so a budget shorter than the pump's idle gap backs off. Unset
+//  or 0 is 3.13.0's behaviour. P2PMSG_SPIN_STATS=1 prints the account at exit.
+//  RESULT, Windows (6C/12T), perf_fanout chain over TCP, posture A: 2 hubs at
+//  100 us, lat p50 108.5 -> 70.4 us (-35%) for +12% CPU per message, throughput
+//  level; 4 hubs at 200 us, 205.5 -> 154.8 us, bimodal, 2.2x the CPU; budgets
+//  below the idle gap only cost. IGNORED ON LINUX: on the 4-vCPU VM every budget
+//  made latency worse (chain 2 150 -> 187 us, chain 4 262 -> 361 us at 100 us),
+//  because a receive completes only on kernel entry (F-P6-10). Gated with the
+//  knob at 100 too: Windows ctest Release and Debug 118/118 each way; Linux
+//  Release 88/88, ASan+UBSan+LSan 87/87, TSan 87/87, no report.
+//
+//  BELOW IS THE 3.13.0 RATIONALE.
+//
 //  3.13.0.0, a MINOR on 3.12.0; runs on Msgcore 3.7.1 (gated on 4.0.0). No
 //  API, layout or wire change, but a new build requirement on Windows and
 //  third-party code inside the binary, so it is not a patch.
@@ -855,24 +878,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
-#define TARGETCORE_VERSION_MINOR  13
+#define TARGETCORE_VERSION_MINOR  14
 #define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,13,0,0
+#define TARGETCORE_VERSION_COMMAS 3,14,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.13.0.0"
+#define TARGETCORE_VERSION_STRING "3.14.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x030D0000 is 3.13.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x030E0000 is 3.14.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x030D0000
+#define TARGETCORE_VERSION_HEX    0x030E0000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -888,7 +911,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.13.0.0"
+#define TARGETCORE_VERSION_STRINGW L"3.14.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

@@ -3,6 +3,31 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.14.0
+
+A minor release that adds an optional latency setting for Windows; nothing changes unless you set
+it. The flat C API, every exported class layout and every wire format are unchanged. It needs
+Msgcore 3.7.1 or later.
+
+- **Spin-before-park, `P2PMSG_SPIN_US=<microseconds>`**: off by default, and on Windows only.
+  - **What it does:** before a hub's pump thread goes to sleep waiting for work, it keeps
+    checking for up to that long, clamped to 1000. A message or socket completion that arrives
+    inside that time is handled without the ~16 µs Windows takes to wake a sleeping thread.
+  - **It backs off by itself.** When the checking keeps finding nothing, the pump stops spinning
+    for a while, then tries again.
+  - **Read once at startup.** Set it in the environment before the process starts.
+- **It helps only when the setting is longer than the time the hub sits idle between messages.**
+  Measured on Windows (6 cores / 12 threads), hubs chained over TCP:
+  - two hubs exchanging messages, at 100: median latency 108 → 70 µs (−35%), for about 12% more
+    CPU per message, throughput unchanged;
+  - four hubs in a chain, at 200: median 206 → 155 µs, less steady, and over twice the CPU;
+  - settings shorter than the idle time only cost CPU.
+- **It costs a CPU core while it spins.** Use it on latency-sensitive boxes with cores to spare,
+  not where hub threads already compete for cores.
+- **On Linux the setting is ignored.** Measured there, every value made latency worse: a socket
+  read completes only when the thread enters the kernel, so checking early finds nothing.
+- `P2PMSG_SPIN_STATS=1` prints how often the spin found work, once at exit.
+
 ## 3.13.0
 
 A minor release: sealed and signed traffic is much cheaper on Windows. The flat C API, every
