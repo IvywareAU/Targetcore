@@ -410,6 +410,11 @@ namespace
             conRESULT r = P2PeerHub::On_ConLogin ( pCon, strThat, pv, n );
             if ( pCon )
                 m_nAdapterCon = pCon->m_nP2PconID;
+            // A close still pending from an earlier adapter's DbgBye is void
+            // now: that adapter has gone (one at a time), and the accepted
+            // connection can carry the same ID, so the close would end THIS
+            // link (TargetcoreTools Phase 2 gate, 11 Dec 2026)
+            m_nCloseCon = 0;
             return r;
         }
         virtual conRESULT On_ConClose ( P2PeerCon *pCon ) override
@@ -452,6 +457,9 @@ namespace
     private:
         void Detached ( P2PeerCon *pCon )
         {
+            // The adapter left before the post-bye close: nothing left to close
+            if ( pCon && m_nCloseCon && pCon->m_nP2PconID == m_nCloseCon )
+                m_nCloseCon = 0;
             if ( pCon && m_nAdapterCon && pCon->m_nP2PconID == m_nAdapterCon )
             {
                 StopWatch ( false );
