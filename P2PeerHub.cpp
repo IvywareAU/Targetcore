@@ -28,6 +28,9 @@
 #include "P2PeerConWsa.h"
 #include "P2Pwin32.h"
 #include "Msgexception.h"
+#ifdef P2P_DEBUG_HUB
+#include "P2PeerDebug.h"      // debug-hub-v0 route tap
+#endif
 
 #include <atomic>
 #include <cstdlib>
@@ -1241,14 +1244,28 @@ P2PeerHub::RouteP2PeerMsg ( P2PeerMsg *pMsg )
                         , m_oP2PaddrHub.IsRable ( pP2PaddrMsg ) };
     P2PeerCon   *pCon = PickP2PmsgConIndexed ( m_nHubID, pHubAddr, pP2PaddrMsg, RouteHub_Pick, &oAsk );
     if ( pCon )
+    {
+#ifdef P2P_DEBUG_HUB
+      // debug-hub-v0 tap (spec §3): one relaxed load while nobody watches
+      if ( g_dbgWatchers.load(std::memory_order_relaxed) != 0 )
+        P2PdbgTap ( P2PdbgAct_Route, (unsigned long)m_nHubID, pMsg, pCon );
+#endif
       return P2PeerContextSwap ( pCon, pMsg );
+    }
 
     // VNet mount, any - refer the first pass
     if ( bDstMounted )
     {
       pCon = PickP2PmsgCon ( m_nHubID, RouteHub_AnyMount, 0 );
       if ( pCon )
+      {
+#ifdef P2P_DEBUG_HUB
+        // debug-hub-v0 tap (spec §3): one relaxed load while nobody watches
+        if ( g_dbgWatchers.load(std::memory_order_relaxed) != 0 )
+          P2PdbgTap ( P2PdbgAct_Route, (unsigned long)m_nHubID, pMsg, pCon );
+#endif
         return P2PeerContextSwap ( pCon, pMsg );
+      }
     }
 
     // Undeliverable

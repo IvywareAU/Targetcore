@@ -62,6 +62,11 @@
 # transcript and block layout ARE the wire, so a byte of drift between the CNG
 # and OpenSSL backends is a login that works only within one operating system.
 # One TU, no #ifdef except the self-test's temp directory, no stdafx.h.
+# debug-hub-v0: see the P2P_DEBUG_HUB block after add_library(targetcore). Windows only in v0.
+option(P2P_DEBUG_HUB "Compile the in-process debug hub (debug-hub-v0); off in every shipped build" OFF)
+if(P2P_DEBUG_HUB AND NOT WIN32)
+    message(FATAL_ERROR "P2P_DEBUG_HUB: the debug hub is Windows-only in debug-hub-v0")
+endif()
 set(TARGETCORE_SOURCES_COMMON
     P2PAuthLogin.cpp
     P2PIdentityStore.cpp
@@ -73,6 +78,7 @@ set(TARGETCORE_SOURCES_COMMON
     P2PeerConPipe.cpp
     P2PeerConShm.cpp
     P2PeerConWsa.cpp
+    P2PeerDebug.cpp
     P2PeerEvents.cpp
     P2PeerExplorer.cpp
     P2PeerHub.cpp
@@ -231,6 +237,18 @@ target_link_libraries(targetcore PUBLIC msgcore $<BUILD_INTERFACE:p2pplatform>)
 # Where an INSTALLED consumer finds Targetcore_c.h. Empty in the build tree.
 target_include_directories(targetcore INTERFACE $<INSTALL_INTERFACE:include>)
 target_compile_definitions(targetcore PRIVATE Targetcore_EXPORTS _UNICODE UNICODE)
+# debug-hub-v0 (TargetcoreTools/docs/debug-hub-v0.md): the in-process debug hub, compiled
+# only when asked for. With the option OFF (the default) P2PeerDebug.cpp is not
+# compiled at all and the hooks in P2Pwin32.cpp / P2PeerHub.cpp are preprocessed away,
+# so no debug-hub code, symbol or export exists in the library.
+if(P2P_DEBUG_HUB)
+    target_compile_definitions(targetcore PRIVATE P2P_DEBUG_HUB)
+else()
+    # Listed with every other source (the vcxproj/CMake parity check reads the
+    # lists) but not compiled: not even an empty object, so no symbol of it
+    # reaches an unflagged library
+    set_source_files_properties(P2PeerDebug.cpp PROPERTIES HEADER_FILE_ONLY ON)
+endif()
 
 if(WIN32)
     # Match the vcxproj preprocessor set (CMAKE_MFC_FLAG adds _AFXDLL + the shared runtime;
@@ -311,6 +329,9 @@ if(MSCS_BUILD_STATIC_LIBS)
     target_link_libraries(targetcore_static PRIVATE p2pcng_ec)
     target_compile_definitions(targetcore_static PUBLIC Targetcore_STATIC)
     target_compile_definitions(targetcore_static PRIVATE _UNICODE UNICODE)
+    if(P2P_DEBUG_HUB)
+        target_compile_definitions(targetcore_static PRIVATE P2P_DEBUG_HUB)
+    endif()
     if(WIN32)
         target_compile_definitions(targetcore_static PRIVATE WIN32 _WINDOWS)
         target_link_libraries(targetcore_static PUBLIC

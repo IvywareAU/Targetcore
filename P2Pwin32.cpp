@@ -20,6 +20,10 @@
 #include "P2PeerCon.h"
 #include "P2Pwin32.h"
 #include "P2PeerExplorer.h"
+#ifdef P2P_DEBUG_HUB
+#include "P2PeerDebug.h"      // debug-hub-v0: hooks, startup, registry snapshot
+#include <typeinfo>
+#endif
 #include <shared_mutex>
 #include <chrono>
 #include <unordered_map>
@@ -2485,8 +2489,29 @@ static UINT                                    s_uxP2PmsgHubMgr = 0;
 //              Maximum number of P2PmsgHub's supported within
 //              instance of application
 //              NOTES: 
+#ifdef P2P_DEBUG_HUB
+//  debug-hub-v0. The environment's own startup (below) holds
+//  s_oCSectionP2PmsgHub until it returns, and starting the debug hub spawns
+//  a hub, whose thread registers under that lock - so the debug hub starts
+//  here, after the environment is up and the lock is released. It never
+//  changes the result: a debug hub that cannot start says so on stderr and
+//  the node runs without it (TargetcoreTools/docs/debug-hub-v0.md §1)
+static BOOL
+StartupP2PmsgEnv ( UINT nMaxHubs );
 BOOL
 StartupP2Pmsg ( UINT nMaxHubs )
+{
+    const BOOL bStarted = StartupP2PmsgEnv ( nMaxHubs );
+    if ( bStarted )
+      P2PdbgStartup ( );
+    return bStarted;
+}
+static BOOL
+StartupP2PmsgEnv ( UINT nMaxHubs )
+#else
+BOOL
+StartupP2Pmsg ( UINT nMaxHubs )
+#endif
 {
     // Mandatories
     StartupP2Pevent ( );
@@ -2557,6 +2582,10 @@ StartupP2Pmsg ( UINT nMaxHubs )
 void
 CleanupP2Pmsg ( )
 {
+#ifdef P2P_DEBUG_HUB
+    // debug-hub-v0: first, while the hub registry it reports on still exists
+    P2PdbgCleanup ( );
+#endif
     // Garbage collection
     if ( s_apP2PmsgHubMgr )
     {
@@ -3392,6 +3421,89 @@ GetP2PmsgHubPumpsMax ( P2PmsgHubID nHubID )
     return pP2PmsgHub ? pP2PmsgHub->m_nPumpsMax : 0;
 }
 
+#ifdef P2P_DEBUG_HUB
+//
+//  debug-hub-v0: a copy of the hub and pump registries (refer P2PeerDebug.h)
+//  NOTES: The explorer queries (QueryP2PmsgExp_Hub/_Pmp/_Con) walk these same
+//         lists, but they run only on an explorer pump and answer by posting.
+//         This is their walk under their lock order - hub registry, then pump
+//         registry - copied out as values, because every pointer in here is
+//         worthless the moment the locks drop
+//       : The four counters are the getters above, called under the locks
+//         already held (both critical sections are recursive), so the figures
+//         are the ones GetP2PmsgHub*Count would report
+void
+P2PdbgSnapshot ( std::vector<P2PdbgHubInfo>& vHubs )
+{
+    vHubs.clear ( );
+    if ( !s_apP2PmsgHubMgr )
+      return;
+    P2PsafeCS oSafeCS_Hub  = s_oCSectionP2PmsgHub;
+    P2PsafeCS oSafeCS_Pump = s_oCSectionP2PmsgPump;
+
+    auto PumpInfo = [] ( P2PmsgPump *p )
+    {
+      P2PdbgPumpInfo o;
+      o.nPumpID = (unsigned long)p->m_nPumpID;
+      o.sName   = (LPCWSTR)p->m_csName;
+      o.sFunc   = (LPCWSTR)p->m_strFunc;
+      o.nDepth  = p->GetCount ( );
+      o.nTimers = (unsigned)p->m_oCListP2PmsgPit.GetCount ( );
+      return o;
+    };
+
+    POSITION pos = s_ThreadID_P2PmsgHub.GetStartPosition ( );
+    while ( pos )
+    {
+      DWORD         nHubID = 0;
+      P2PmsgHubMgr *pHub   = 0;
+      s_ThreadID_P2PmsgHub.GetNextAssoc ( pos, nHubID, pHub );
+      if ( !pHub )
+        continue;
+
+      P2PdbgHubInfo h;
+      h.nHubID    = (unsigned long)pHub->m_nHubID;
+      h.sAddr     = pHub->m_oP2Paddr.c_wstr ( ) ? pHub->m_oP2Paddr.c_wstr ( ) : L"";
+      const size_t nLeaf = h.sAddr.find_last_of ( L".:" );
+      h.sName     = nLeaf == std::wstring::npos ? h.sAddr : h.sAddr.substr ( nLeaf + 1 );
+      if ( pHub->m_pHub )
+      {
+        const char *pszClass = typeid(*pHub->m_pHub).name ( );
+        h.sClass.assign ( pszClass, pszClass + strlen ( pszClass ) );
+      }
+      h.nQueDepth = GetP2PmsgHubQueCount      ( pHub->m_nHubID );
+      h.nAccepted = GetP2PmsgHubAcceptedCount ( pHub->m_nHubID );
+      h.nHeld     = GetP2PmsgHubHeldCount     ( pHub->m_nHubID );
+      h.nPumpsMax = pHub->m_nPumpsMax;
+
+      // The hub's own pump is not in m_oCListP2PmsgPump (refer
+      // GetP2PmsgHubQueCount); it is the pump of the thread the hub IS
+      P2PmsgPump *pOwn = 0;
+      if ( s_ThreadID_P2PmsgPump.Lookup((DWORD_PTR)pHub->m_nHubID,pOwn) && pOwn )
+        h.vPumps.push_back ( PumpInfo ( pOwn ) );
+      POSITION posPump = pHub->m_oCListP2PmsgPump.GetHeadPosition ( );
+      while ( posPump )
+      {
+        P2PmsgPump *p = pHub->m_oCListP2PmsgPump.GetNext ( posPump );
+        if ( p && p != pOwn )
+          h.vPumps.push_back ( PumpInfo ( p ) );
+      }
+
+      POSITION posCon = pHub->m_oCListP2PmsgCon.GetHeadPosition ( );
+      while ( posCon )
+      {
+        P2PeerCon *pCon = pHub->m_oCListP2PmsgCon.GetNext ( posCon );
+        if ( !pCon )
+          continue;
+        const P2Paddr oPeer = pCon->CopyP2Paddress ( );
+        if ( oPeer.c_wstr ( ) && *oPeer.c_wstr ( ) )
+          h.vPeers.push_back ( oPeer.c_wstr ( ) );
+      }
+      vHubs.push_back ( std::move ( h ) );
+    }
+}
+#endif // P2P_DEBUG_HUB
+
 BOOL
 EnumP2PmsgCon    ( P2PmsgHubID nHubID, P2PeerCon **ppCon )
 {
@@ -4156,6 +4268,16 @@ ASSERT(VerifyP2Pmsg(pP2Pmsg));
 
     // Same PreTranslate/Translate/Dispatch as PumpP2Pmsg Step 2; DispatchP2Pmsg
     // releases pP2Pmsg (and pMsg) on every path (PreTranslate never returns 0).
+#ifdef P2P_DEBUG_HUB
+    // debug-hub-v0: the dispatch tap reports this message once, as "inline".
+    // Touched only while somebody watches: one relaxed load otherwise
+    struct DbgInlineScope
+    {
+      bool b;
+      DbgInlineScope ( ) : b ( g_dbgWatchers.load(std::memory_order_relaxed) != 0 ) { if ( b ) t_dbgInline = true; }
+     ~DbgInlineScope ( ) { if ( b ) t_dbgInline = false; }
+    } oDbgInline;
+#endif
     if ( PreTranslateP2Pmsg(pP2Pmsg) )
     {
       TranslateP2Pmsg ( pP2Pmsg );
@@ -4555,6 +4677,20 @@ DispatchP2Pmsg ( P2Pmsg *pP2Pmsg, P2PmsgPump *pP2PmsgPump )
     //        cannot destroy and re-arm it.  Sole owner of the P2Pmsg
     //        from here on - see the NOTES at the tail
     P2PsafeP2Pmsg oSafeP2Pmsg ( pP2Pmsg );
+
+#ifdef P2P_DEBUG_HUB
+    // debug-hub-v0 tap (spec §3): one relaxed load while nobody watches.
+    // Ahead of TOP: so a context swap does not report the message twice.
+    // The hub whose pump this is: a pump a hub made carries its ID, and the
+    // hub's own pump carries 0 because its thread ID IS the hub ID
+    if ( g_dbgWatchers.load(std::memory_order_relaxed) != 0 &&
+         pP2Pmsg->nCode == CN_P2PeerMsg && pP2Pmsg->pMsg        )
+      P2PdbgTap ( t_dbgInline ? P2PdbgAct_Inline : P2PdbgAct_Dispatch
+                , pP2PmsgPump ? ( pP2PmsgPump->m_nHubID ? (unsigned long)pP2PmsgPump->m_nHubID
+                                                        : (unsigned long)pP2PmsgPump->m_nPumpID )
+                              : (unsigned long)GetCurrentThreadId ( )
+                , pP2Pmsg->pMsg, 0 );
+#endif
 
     // From the top
     // NOTES: Entry point may be required by certain context swaps
