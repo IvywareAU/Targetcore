@@ -13,10 +13,10 @@
 // implied. See the License for the specific language governing
 // permissions and limitations under the License.
 //
-//  P2PeerDebug.cpp - the in-process debug hub (debug-hub-v0). Refer
-//  P2PeerDebug.h and TargetcoreTools/docs/debug-hub-v0.md, which is the
-//  contract: the record grammar, the message IDs and the activation variables
-//  all come from there and change there first.
+//  P2PeerDebug.cpp - the in-process debug hub (debug-hub-v0, v1). Refer
+//  P2PeerDebug.h and TargetcoreTools/docs/debug-hub-v0.md + debug-hub-v1.md,
+//  which are the contract: the record grammar, the message IDs and the
+//  activation variables all come from there and change there first.
 //
 //  EMPTY WITHOUT P2P_DEBUG_HUB. stdafx.h is the precompiled header and has to
 //  be the first thing the compiler sees; everything after it is inside the
@@ -42,11 +42,13 @@
 #include "MsgVect.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
@@ -70,6 +72,9 @@ namespace
     constexpr size_t   kImageCap     = 4096;            // per-event image copy
     constexpr size_t   kPayloadCap   = 30000;           // per DbgReply / DbgTraffic
     constexpr size_t   kFieldsCap    = 2048;            // spec §2 "fields"
+    constexpr size_t   kHeldFieldsCap = 8192;           // v1 §4 "fields" of a stop
+    constexpr size_t   kHeldImageCap = 65536;           // v1 §4 held image copy
+    constexpr DWORD    kHoldDrainMs  = 2000;            // v1 §2 shutdown: wait for held pumps
     constexpr size_t   kBlobHead     = 32;              // spec §2 blob rendering
     constexpr size_t   kRawHexMax    = 1024;            // raw payload hex, before the 2048 cut
     constexpr unsigned kTickMs       = 20;              // drain period, well under 50 ms
@@ -118,14 +123,17 @@ namespace
     std::atomic<unsigned long>      g_hubID   { 0 };       // the debug hub's
     std::atomic<unsigned long long> g_dropped { 0 };
 
-    //  The seven debug-hub topics. Their traffic is never reported (spec §2)
+    //  The debug-hub topics. Their traffic is never reported (spec §2) and
+    //  never held (v1 §1)
     bool IsDbgTopic ( const wchar_t *p )
     {
         if ( !p || p[0] != L'D' || p[1] != L'b' || p[2] != L'g' )
             return false;
         static const wchar_t *k[] = { P2Pmsg_DbgHello, P2Pmsg_DbgTree, P2Pmsg_DbgPumps
                                     , P2Pmsg_DbgWatch, P2Pmsg_DbgBye,  P2Pmsg_DbgReply
-                                    , P2Pmsg_DbgTraffic };
+                                    , P2Pmsg_DbgTraffic
+                                    , P2Pmsg_DbgBreak, P2Pmsg_DbgPause, P2Pmsg_DbgResume
+                                    , P2Pmsg_DbgHeld,  P2Pmsg_DbgStop };
         for ( const wchar_t *s : k )
             if ( wcscmp ( p, s ) == 0 )
                 return true;
@@ -144,6 +152,15 @@ namespace
         return s;
     }
     std::string U8 ( const wchar_t *p ) { return p ? U8 ( std::wstring ( p ) ) : std::string ( ); }
+    std::wstring W ( const std::string& s )
+    {
+        if ( s.empty ( ) ) return std::wstring ( );
+        int n = MultiByteToWideChar ( CP_UTF8, 0, s.data ( ), (int)s.size ( ), 0, 0 );
+        std::wstring w ( n > 0 ? n : 0, L'\0' );
+        if ( n > 0 )
+            MultiByteToWideChar ( CP_UTF8, 0, s.data ( ), (int)s.size ( ), &w[0], n );
+        return w;
+    }
 
     //  Record escaping (spec §2): \ TAB LF CR
     std::string Esc ( const std::string& s )
@@ -162,6 +179,54 @@ namespace
             }
         }
         return o;
+    }
+
+    //  A request payload (UTF-8 records, spec §2) back into records of fields.
+    //  \t \n \r \\ are the escapes; any other \x stands for x
+    std::vector<std::vector<std::string>> Records ( const std::string& sPayload )
+    {
+        std::vector<std::vector<std::string>> v;
+        std::vector<std::string> rec;
+        std::string f;
+        bool bAny = false;
+        for ( size_t i = 0; i < sPayload.size ( ); ++i )
+        {
+            const char c = sPayload[i];
+            if ( c == '\\' && i + 1 < sPayload.size ( ) )
+            {
+                const char e = sPayload[++i];
+                f += e == 't' ? '\t' : e == 'n' ? '\n' : e == 'r' ? '\r' : e;
+                bAny = true;
+            }
+            else if ( c == '\t' )
+            {
+                rec.push_back ( f );
+                f.clear ( );
+                bAny = true;
+            }
+            else if ( c == '\n' )
+            {
+                if ( bAny || !f.empty ( ) )
+                {
+                    rec.push_back ( f );
+                    v.push_back ( rec );
+                }
+                rec.clear ( );
+                f.clear ( );
+                bAny = false;
+            }
+            else if ( c != '\r' && c != '\0' )
+            {
+                f += c;
+                bAny = true;
+            }
+        }
+        if ( bAny || !f.empty ( ) )
+        {
+            rec.push_back ( f );
+            v.push_back ( rec );
+        }
+        return v;
     }
 
     //  One record: fields TAB-joined, each escaped, LF-terminated
@@ -283,12 +348,12 @@ namespace
              + FieldEsc ( ValueText ( d, nBlobHex ) );
     }
 
-    void Walk ( P3PmsgItem& oItem, const std::wstring& sPrefix, std::wstring& out, int nDepth )
+    void Walk ( P3PmsgItem& oItem, const std::wstring& sPrefix, std::wstring& out, int nDepth, size_t nCap )
     {
-        if ( nDepth > 16 || out.size ( ) > kFieldsCap )
+        if ( nDepth > 16 || out.size ( ) > nCap )
             return;
         P3PmsgCurs oCurs ( oItem );
-        for ( int i = 0; out.size ( ) <= kFieldsCap && oCurs.Goto ( i ); ++i )
+        for ( int i = 0; out.size ( ) <= nCap && oCurs.Goto ( i ); ++i )
         {
             LPCWSTR pName = oCurs.c_wstr ( );
             const std::wstring sName = pName ? pName : L"";
@@ -309,12 +374,13 @@ namespace
             if ( d.DataType ( ) != VBLockData_NULL )
                 Append ( out, sPath, d, kBlobHead );
             if ( oCurs.IsItem ( ) )
-                Walk ( oCurs.r_item ( ), sPath, out, nDepth + 1 );
+                Walk ( oCurs.r_item ( ), sPath, out, nDepth + 1, nCap );
         }
     }
 
-    //  The "fields" value of a msg record (spec §2)
-    std::wstring DecodeFields ( P2PeerMsg& oMsg )
+    //  The "fields" value of a msg record (spec §2), cut at nCap characters
+    //  (kFieldsCap for traffic, kHeldFieldsCap for a stop)
+    std::wstring DecodeFields ( P2PeerMsg& oMsg, size_t nCap = kFieldsCap )
     {
         std::wstring out;
         P3PmsgItem& oData = oMsg.r_datn ( );
@@ -324,10 +390,10 @@ namespace
             out = L"@raw:blob=" + FieldEsc ( ValueText ( oOwn, kRawHexMax ) );
         else if ( t != VBLockData_NULL )
             Append ( out, L"@data", oOwn, kBlobHead );
-        Walk ( oData, L"", out, 0 );
-        if ( out.size ( ) > kFieldsCap )
+        Walk ( oData, L"", out, 0, nCap );
+        if ( out.size ( ) > nCap )
         {
-            out.resize ( kFieldsCap - 1 );
+            out.resize ( nCap - 1 );
             out += L'\x2026';                           // …
         }
         return out;
@@ -355,6 +421,194 @@ namespace
         for ( size_t n; ( n = o.find ( kAnon ) ) != std::wstring::npos; )
             o.erase ( n, kAnon.size ( ) );
         return o;
+    }
+
+    ///////////////////////////////////////////////////////////////////
+    //  v1 holds (debug-hub-v1.md)
+    //  NOTES: One mutex guards the whole hold state. Pump threads take it
+    //         only while the gate's hold bit is set, which is debugging, not
+    //         production; the debug hub takes it briefly and never does
+    //         anything under it that could wait on a pump. A held pump waits
+    //         on the condition variable, so it does not hold the mutex while
+    //         it waits
+    //       : A held pump is in DispatchP2Pmsg ahead of its handler, exactly
+    //         where a slow handler would be, so the hold adds no lock order
+    //         (v1 §1). The image it copies is its own: the debug hub decodes
+    //         that copy and never touches the live message
+    enum HoldReason : int { Hold_None = 0, Hold_Break, Hold_Pause, Hold_Step };
+    enum HoldResume : int { Resume_None = 0, Resume_Continue, Resume_Step };
+    enum HoldMode   : int { HoldMode_Safe = 0, HoldMode_Force, HoldMode_Off };
+
+    struct Held
+    {
+        unsigned long long         nHold     = 0;
+        unsigned long              nThread   = 0;
+        unsigned long              nHub      = 0;
+        unsigned char              act       = 0;
+        int                        reason    = Hold_None;
+        std::wstring               sTopic;
+        std::vector<unsigned char> vImage;      // the whole image; empty when over kHeldImageCap
+        unsigned                   cbFull    = 0;
+        bool                       bReported = false;
+        int                        resume    = Resume_None;
+    };
+
+    struct HoldState
+    {
+        std::mutex                     mx;
+        std::condition_variable        cv;
+        std::set<std::wstring>         setBreak;    // topics (wire literals)
+        bool                           bPause   = false;
+        std::set<unsigned long>        setStep;     // threads to stop at their next dispatch
+        std::map<unsigned long, Held*> mapHeld;     // by thread
+        unsigned long long             nHold    = 0;
+        bool                           bClosing = false;
+    };
+    HoldState& Holds ( )
+    {
+        static HoldState s;
+        return s;
+    }
+
+    std::atomic<int> g_holdMode { HoldMode_Safe };
+    //  The debug hub's address, for the src / dst filter. Written at startup
+    //  before the hub exists and never while a hook can read it
+    std::wstring     g_sDbgAddr;
+
+    //  The gate's hold bit follows the state. Under Holds().mx
+    void HoldGate ( HoldState& s )
+    {
+        const bool b = !s.setBreak.empty ( ) || s.bPause || !s.setStep.empty ( ) || !s.mapHeld.empty ( );
+        if ( b ) g_dbgWatchers.fetch_or  (  P2PdbgGate_Hold, std::memory_order_release );
+        else     g_dbgWatchers.fetch_and ( ~P2PdbgGate_Hold, std::memory_order_release );
+    }
+
+    //  Ends every hold (v1 §2): breakpoints, pause and steps cleared, every
+    //  held pump resumed. Under Holds().mx. Returns how many were resumed
+    unsigned ReleaseAllLocked ( HoldState& s )
+    {
+        s.setBreak.clear ( );
+        s.bPause = false;
+        s.setStep.clear ( );
+        unsigned n = 0;
+        for ( auto& kv : s.mapHeld )
+            if ( kv.second->resume == Resume_None )
+            {
+                kv.second->resume = Resume_Continue;
+                ++n;
+            }
+        HoldGate ( s );
+        s.cv.notify_all ( );
+        return n;
+    }
+
+    //  Copies a message's serialized image, exactly as the send path takes it
+    //  (P2Peerio::Send): trimmed, prepared, copied, released. Trim drops only
+    //  the heap's free tail; the message and everything a handler does with
+    //  it afterwards are unchanged. A message that already has an image
+    //  prepared is in somebody's hands: that image is copied and left alone.
+    //  Copies at most cbCap bytes into pDst; returns the image's real size
+    unsigned CopyImage ( P2PeerMsg *pMsg, unsigned char *pDst, size_t cbCap, unsigned& cbCopied )
+    {
+        cbCopied = 0;
+        unsigned cbFull    = 0;
+        bool     bPrepared = false;
+        try
+        {
+            if ( !pMsg->P2Piomage ( ) )
+            {
+                pMsg->TrimP2Piomage    ( );
+                pMsg->PrepareP2Piomage ( ~(DWORD)0 );
+                bPrepared = true;
+            }
+            const void    *pv = pMsg->P2Piomage ( );
+            const unsigned cb = pv ? pMsg->P2PiomageSize ( ) : 0;
+            cbFull = cb;
+            if ( pv && cb && pDst )
+            {
+                const unsigned n = cb <= cbCap ? cb : (unsigned)cbCap;
+                std::memcpy ( pDst, pv, n );
+                cbCopied = n;
+            }
+        }
+        catch ( ... )
+        {
+            cbCopied = 0;
+        }
+        if ( bPrepared )
+        {
+            try { pMsg->ReleaseP2Piomage ( ); } catch ( ... ) { }
+        }
+        return cbFull;
+    }
+
+    //  The hold point (v1 §1), on the dispatching thread. Returns at once
+    //  unless a breakpoint, pause or step applies to this message and thread;
+    //  otherwise waits until the adapter resumes this thread or detaches
+    void HoldPoint ( unsigned char act, unsigned long nHub, P2PeerMsg *pMsg, LPCTNAM pName )
+    {
+        const unsigned long nThread = GetCurrentThreadId ( );
+        if ( nThread == g_hubID.load ( std::memory_order_relaxed ) )
+            return;
+        HoldState&         s      = Holds ( );
+        const std::wstring sTopic = pName ? pName : L"";
+        auto Decide = [&] ( ) -> int
+        {
+            if ( s.bClosing || s.mapHeld.count ( nThread ) )
+                return Hold_None;
+            if ( s.setBreak.count ( sTopic ) )   return Hold_Break;
+            if ( s.setStep.count ( nThread ) )   return Hold_Step;
+            if ( s.bPause )                      return Hold_Pause;
+            return Hold_None;
+        };
+        {
+            std::lock_guard<std::mutex> lk ( s.mx );
+            if ( Decide ( ) == Hold_None )
+                return;
+        }
+
+        // Never hold the debug hub's own conversation (v1 §1)
+        P2PaddrSTR pSrc = pMsg->GetSource ( );
+        P2PaddrSTR pDst = pMsg->GetDestin ( );
+        for ( P2PaddrSTR p : { pSrc, pDst } )
+            if ( p && ( g_sDbgAddr == p || wcscmp ( p, kAdapterAddr ) == 0 ) )
+                return;
+
+        // The image, outside the lock: this thread owns the message
+        std::unique_ptr<Held> h ( new Held );
+        h->nThread = nThread;
+        h->nHub    = nHub;
+        h->act     = act;
+        h->sTopic  = sTopic;
+        {
+            std::vector<unsigned char> v ( kHeldImageCap );
+            unsigned cbCopied = 0;
+            h->cbFull = CopyImage ( pMsg, v.data ( ), v.size ( ), cbCopied );
+            if ( cbCopied && cbCopied == h->cbFull )
+            {
+                v.resize ( cbCopied );
+                h->vImage.swap ( v );
+            }
+        }
+
+        std::unique_lock<std::mutex> lk ( s.mx );
+        // Decided again: a resume or detach may have come in meanwhile
+        h->reason = Decide ( );
+        if ( h->reason == Hold_None )
+            return;
+        s.setStep.erase ( nThread );            // a step is used up by any stop on its thread
+        h->nHold = ++s.nHold;
+        Held *pHeld = h.get ( );
+        s.mapHeld[nThread] = pHeld;
+        HoldGate ( s );
+
+        s.cv.wait ( lk, [&] { return pHeld->resume != Resume_None; } );
+
+        if ( pHeld->resume == Resume_Step && !s.bClosing )
+            s.setStep.insert ( nThread );
+        s.mapHeld.erase ( nThread );
+        HoldGate ( s );
+        s.cv.notify_all ( );                    // TearDown waits for the map to empty
     }
 
     ///////////////////////////////////////////////////////////////////
@@ -439,10 +693,10 @@ namespace
                 {
                     m_bTickArmed = false;
                     if ( m_bWatching )
-                    {
                         Drain ( false );
+                    ReportStops ( );
+                    if ( m_bWatching || HoldArmed ( ) )
                         ArmTick ( );
-                    }
                 }
                 else if ( dwKey == kKeyClose && m_nCloseCon )
                 {
@@ -463,8 +717,14 @@ namespace
             if ( pCon && m_nAdapterCon && pCon->m_nP2PconID == m_nAdapterCon )
             {
                 StopWatch ( false );
+                ReleaseAll ( );                 // v1 §2: a lost link ends every hold
                 m_nAdapterCon = 0;
             }
+        }
+
+        static bool HoldArmed ( )
+        {
+            return ( g_dbgWatchers.load ( std::memory_order_relaxed ) & P2PdbgGate_Hold ) != 0;
         }
 
         void ArmTick ( )
@@ -517,6 +777,10 @@ namespace
             else if ( sId == P2Pmsg_DbgPumps  ) OnPumps ( );
             else if ( sId == P2Pmsg_DbgWatch  ) OnWatch ( pMsg );
             else if ( sId == P2Pmsg_DbgBye    ) OnBye   ( );
+            else if ( sId == P2Pmsg_DbgBreak  && HoldsServed ( ) ) OnBreak  ( pMsg );
+            else if ( sId == P2Pmsg_DbgPause  && HoldsServed ( ) ) OnPause  ( );
+            else if ( sId == P2Pmsg_DbgResume && HoldsServed ( ) ) OnResume ( pMsg );
+            else if ( sId == P2Pmsg_DbgHeld   && HoldsServed ( ) ) OnHeld   ( );
             else
                 Reply ( sId, { Rec ( { "error", "unknown", "request not served by this node" } ) } );
         }
@@ -552,7 +816,8 @@ namespace
             Reply ( P2Pmsg_DbgHello,
                     { Rec ( { "hello", "kgn-attach", "2", std::to_string ( GetCurrentProcessId ( ) )
                             , U8 ( m_sExe ), U8 ( v.sRoot ) } )
-                    , Rec ( { "cap", "tree", "pumps", "watch", "decode" } ) } );
+                    , HoldsServed ( ) ? Rec ( { "cap", "tree", "pumps", "watch", "decode", "break", "step" } )
+                                      : Rec ( { "cap", "tree", "pumps", "watch", "decode" } ) } );
         }
 
         void OnTree ( )
@@ -668,6 +933,7 @@ namespace
         void OnBye ( )
         {
             StopWatch ( true );
+            ReleaseAll ( );                     // v1 §2
             Reply ( P2Pmsg_DbgBye, { Rec ( { "bye" } ) } );
             // Close the adapter's link once the reply has left. By its ID: the
             // accepted connection carries the service's peer address, so a
@@ -677,6 +943,273 @@ namespace
                 m_nCloseCon = m_nAdapterCon;
                 SetPITimer ( kByeCloseMs, kKeyClose );
             }
+        }
+
+        ///////////////////////////////////////////////////////////////
+        //  v1: break, pause, resume, held, stops (debug-hub-v1.md §3, §4)
+        static bool HoldsServed ( )
+        {
+            return g_holdMode.load ( std::memory_order_relaxed ) != HoldMode_Off;
+        }
+
+        static std::string Payload ( P2PeerMsg *pMsg )
+        {
+            const size_t n = pMsg ? pMsg->DataSize ( ) : 0;
+            if ( n == 0 || n > kPayloadCap || !pMsg->Data ( ) )
+                return std::string ( );
+            return std::string ( pMsg->Data ( ), n );
+        }
+
+        //  v1 §2: in safe mode, no holds in a process with a serial or DMX
+        //  connection. Returns "" when holds are allowed, else why not
+        std::string Unsafe ( )
+        {
+            if ( g_holdMode.load ( std::memory_order_relaxed ) == HoldMode_Force )
+                return std::string ( );
+            std::vector<P2PdbgHubInfo> v;
+            P2PdbgSnapshot ( v );
+            for ( const P2PdbgHubInfo& h : v )
+                if ( !h.vSerial.empty ( ) )
+                    return "hub " + U8 ( h.sAddr ) + " has a serial or DMX512 connection to "
+                         + U8 ( h.vSerial.front ( ) ) + "; a hold would stall that line"
+                           " (P2P_DEBUG_HUB_HOLD=force allows it)";
+            return std::string ( );
+        }
+
+        void OnBreak ( P2PeerMsg *pMsg )
+        {
+            std::set<std::wstring> setTopics;
+            for ( const auto& r : Records ( Payload ( pMsg ) ) )
+                if ( r.size ( ) >= 2 && r[0] == "bp" && !r[1].empty ( ) )
+                    setTopics.insert ( W ( r[1] ) );
+            if ( !setTopics.empty ( ) )
+            {
+                const std::string sWhy = Unsafe ( );
+                if ( !sWhy.empty ( ) )
+                {
+                    Reply ( P2Pmsg_DbgBreak, { Rec ( { "error", "unsafe", sWhy } ) } );
+                    return;
+                }
+            }
+            const size_t n = setTopics.size ( );
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                s.setBreak.swap ( setTopics );
+                HoldGate ( s );
+            }
+            Reply ( P2Pmsg_DbgBreak, { Rec ( { "armed", std::to_string ( n ) } ) } );
+            ArmTick ( );
+        }
+
+        void OnPause ( )
+        {
+            const std::string sWhy = Unsafe ( );
+            if ( !sWhy.empty ( ) )
+            {
+                Reply ( P2Pmsg_DbgPause, { Rec ( { "error", "unsafe", sWhy } ) } );
+                return;
+            }
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                s.bPause = true;
+                HoldGate ( s );
+            }
+            Reply ( P2Pmsg_DbgPause, { Rec ( { "pausing", "1" } ) } );
+            ArmTick ( );
+        }
+
+        void OnResume ( P2PeerMsg *pMsg )
+        {
+            const auto v = Records ( Payload ( pMsg ) );
+            const std::vector<std::string> r = v.empty ( ) ? std::vector<std::string> ( ) : v.front ( );
+            const std::string sMode   = r.size ( ) >= 1 ? r[0] : std::string ( );
+            const std::string sThread = r.size ( ) >= 2 ? r[1] : std::string ( );
+            unsigned long nThread = 0;
+            if ( sThread != "all" && !sThread.empty ( ) )
+            {
+                char *pEnd = nullptr;
+                nThread = std::strtoul ( sThread.c_str ( ), &pEnd, 10 );
+                if ( !pEnd || *pEnd || nThread == 0 )
+                {
+                    Reply ( P2Pmsg_DbgResume, { Rec ( { "error", "unknown", "no thread '" + sThread + "'" } ) } );
+                    return;
+                }
+            }
+            unsigned n = 0;
+            std::string sErr;
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                auto it = nThread ? s.mapHeld.find ( nThread ) : s.mapHeld.end ( );
+                const bool bHeld = it != s.mapHeld.end ( ) && it->second->resume == Resume_None;
+                if ( sMode == "continue" && sThread == "all" )
+                {
+                    s.bPause = false;
+                    s.setStep.clear ( );
+                    for ( auto& kv : s.mapHeld )
+                        if ( kv.second->resume == Resume_None )
+                        {
+                            kv.second->resume = Resume_Continue;
+                            ++n;
+                        }
+                }
+                else if ( sMode == "continue" && nThread )
+                {
+                    s.setStep.erase ( nThread );
+                    if ( bHeld )
+                    {
+                        it->second->resume = Resume_Continue;
+                        n = 1;
+                    }
+                }
+                else if ( sMode == "step" && nThread )
+                {
+                    if ( bHeld )
+                    {
+                        it->second->resume = Resume_Step;
+                        n = 1;
+                    }
+                    else
+                        sErr = "thread " + sThread + " is not held";
+                }
+                else
+                    sErr = "DbgResume takes 'continue all', 'continue <thread>' or 'step <thread>'";
+                HoldGate ( s );
+                s.cv.notify_all ( );
+            }
+            if ( !sErr.empty ( ) )
+                Reply ( P2Pmsg_DbgResume, { Rec ( { "error", "unknown", sErr } ) } );
+            else
+                Reply ( P2Pmsg_DbgResume, { Rec ( { "resumed", std::to_string ( n ) } ) } );
+        }
+
+        //  A copy of one hold, taken under the lock, formatted outside it
+        struct HeldCopy
+        {
+            unsigned long long         nHold   = 0;
+            unsigned long              nThread = 0;
+            unsigned long              nHub    = 0;
+            unsigned char              act     = 0;
+            int                        reason  = Hold_None;
+            std::wstring               sTopic;
+            std::vector<unsigned char> vImage;
+            unsigned                   cbFull  = 0;
+        };
+        static HeldCopy Copy ( const Held& h )
+        {
+            HeldCopy c;
+            c.nHold   = h.nHold;
+            c.nThread = h.nThread;
+            c.nHub    = h.nHub;
+            c.act     = h.act;
+            c.reason  = h.reason;
+            c.sTopic  = h.sTopic;
+            c.vImage  = h.vImage;
+            c.cbFull  = h.cbFull;
+            return c;
+        }
+
+        static const char* ReasonText ( int r )
+        {
+            switch ( r )
+            {
+            case Hold_Break: return "break";
+            case Hold_Pause: return "pause";
+            case Hold_Step:  return "step";
+            default:         return "unknown";
+            }
+        }
+
+        //  A stop or held record (v1 §4)
+        std::string FormatHeld ( const char *pszKind, const HeldCopy& h )
+        {
+            std::wstring sTopic = h.sTopic, sSrc, sDst, sFields;
+            if ( !h.vImage.empty ( ) )
+            {
+                try
+                {
+                    P2PeerMsg oMsg ( *reinterpret_cast<const VBListIOmage*> ( h.vImage.data ( ) ) );
+                    LPCTNAM pName = oMsg.c_name ( );
+                    if ( pName ) sTopic = pName;
+                    P2PaddrSTR p = oMsg.GetSource ( );
+                    if ( p ) sSrc = p;
+                    p = oMsg.GetDestin ( );
+                    if ( p ) sDst = p;
+                    sFields = DecodeFields ( oMsg, kHeldFieldsCap );
+                }
+                catch ( ... )
+                {
+                    sFields = L"@error:blob=" + std::to_wstring ( h.cbFull ) + L" bytes";
+                }
+            }
+            else if ( h.cbFull )
+                sFields = L"@trunc:blob=" + std::to_wstring ( h.cbFull ) + L" bytes";
+            else
+                sFields = L"@error:blob=0 bytes";
+            return Rec ( { pszKind, std::to_string ( h.nHold ), std::to_string ( h.nThread )
+                         , U8 ( HubAddr ( h.nHub ) ), ActionText ( h.act ), ReasonText ( h.reason )
+                         , U8 ( sSrc ), U8 ( sDst ), U8 ( sTopic ), U8 ( sFields ) } );
+        }
+
+        void OnHeld ( )
+        {
+            std::vector<HeldCopy> v;
+            bool bPause = false;
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                bPause = s.bPause;
+                for ( const auto& kv : s.mapHeld )
+                    if ( kv.second->resume == Resume_None )
+                        v.push_back ( Copy ( *kv.second ) );
+            }
+            std::vector<std::string> vRecs { Rec ( { "pausing", bPause ? "1" : "0" } ) };
+            for ( const HeldCopy& h : v )
+                vRecs.push_back ( FormatHeld ( "held", h ) );
+            Reply ( P2Pmsg_DbgHeld, vRecs );
+        }
+
+        //  Pushes a DbgStop for every hold not reported yet (v1 §4)
+        void ReportStops ( )
+        {
+            if ( !m_nAdapterCon )
+                return;
+            std::vector<HeldCopy> v;
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                for ( auto& kv : s.mapHeld )
+                    if ( !kv.second->bReported && kv.second->resume == Resume_None )
+                    {
+                        kv.second->bReported = true;
+                        v.push_back ( Copy ( *kv.second ) );
+                    }
+            }
+            std::sort ( v.begin ( ), v.end ( ), [] ( const HeldCopy& a, const HeldCopy& b ) { return a.nHold < b.nHold; } );
+            std::string sBatch;
+            for ( const HeldCopy& h : v )
+            {
+                std::string sRec;
+                try { sRec = FormatHeld ( "stop", h ); } catch ( ... ) { continue; }
+                if ( !sBatch.empty ( ) && sBatch.size ( ) + sRec.size ( ) > kPayloadCap )
+                {
+                    Send ( P2Pmsg_DbgStop, sBatch );
+                    sBatch.clear ( );
+                }
+                if ( sRec.size ( ) <= kPayloadCap )
+                    sBatch += sRec;
+            }
+            if ( !sBatch.empty ( ) )
+                Send ( P2Pmsg_DbgStop, sBatch );
+        }
+
+        static void ReleaseAll ( )
+        {
+            HoldState& s = Holds ( );
+            std::lock_guard<std::mutex> lk ( s.mx );
+            ReleaseAllLocked ( s );
         }
 
         bool StartWatch ( )
@@ -693,7 +1226,7 @@ namespace
             g_dropped.store ( 0, std::memory_order_relaxed );
             m_nSeq      = 0;
             m_bWatching = true;
-            g_dbgWatchers.store ( 1, std::memory_order_release );
+            g_dbgWatchers.fetch_or ( P2PdbgGate_Watch, std::memory_order_release );
             ArmTick ( );
             return true;
         }
@@ -702,7 +1235,7 @@ namespace
         {
             if ( !m_bWatching )
                 return;
-            g_dbgWatchers.store ( 0, std::memory_order_release );
+            g_dbgWatchers.fetch_and ( ~P2PdbgGate_Watch, std::memory_order_release );
             m_bWatching = false;
             if ( bFlush )
                 Drain ( false );                // what was seen before the stop
@@ -825,6 +1358,17 @@ namespace
 
     void TearDown ( )
     {
+        // v1 §2: every held pump resumes before the debug hub goes, and no
+        // new hold starts. Bounded: a pump that does not leave its hold in
+        // kHoldDrainMs (it cannot, short of a hang elsewhere) is not waited for
+        {
+            HoldState& s = Holds ( );
+            std::unique_lock<std::mutex> lk ( s.mx );
+            s.bClosing = true;
+            ReleaseAllLocked ( s );
+            s.cv.wait_for ( lk, std::chrono::milliseconds ( kHoldDrainMs )
+                          , [&] { return s.mapHeld.empty ( ); } );
+        }
         g_dbgWatchers.store ( 0, std::memory_order_release );
         g_hubID.store ( 0, std::memory_order_relaxed );
         if ( g_pHub )
@@ -850,13 +1394,16 @@ namespace
 
 ///////////////////////////////////////////////////////////////////////
 //  The hook body (spec §3). Reached only once g_dbgWatchers is non-zero
+namespace
+{
+    void TapWatch ( P2PdbgAction eAction, unsigned long nHubID, P2PeerMsg *pMsg
+                  , P2PeerCon *pConNext, LPCTNAM pName );
+}
+
 void
 P2PdbgTap ( P2PdbgAction eAction, unsigned long nHubID, P2PeerMsg *pMsg, P2PeerCon *pConNext )
 {
     if ( !pMsg || nHubID == g_hubID.load ( std::memory_order_relaxed ) )
-      return;
-    Ring *r = g_ring.load ( std::memory_order_acquire );
-    if ( !r )
       return;
 
     // The debug hub's own topics are filtered HERE as well as at the drain:
@@ -867,6 +1414,25 @@ P2PdbgTap ( P2PdbgAction eAction, unsigned long nHubID, P2PeerMsg *pMsg, P2PeerC
     LPCTNAM pName = 0;
     try { pName = pMsg->c_name ( ); } catch ( ... ) { return; }
     if ( IsDbgTopic ( pName ) )
+      return;
+
+    const int nGate = g_dbgWatchers.load ( std::memory_order_relaxed );
+    if ( nGate & P2PdbgGate_Watch )
+      TapWatch ( eAction, nHubID, pMsg, pConNext, pName );
+    // v1 §1: dispatches only; a route is shown, never held
+    if ( ( nGate & P2PdbgGate_Hold ) && eAction != P2PdbgAct_Route )
+    {
+      try { HoldPoint ( (unsigned char)eAction, nHubID, pMsg, pName ); } catch ( ... ) { }
+    }
+}
+
+namespace
+{
+void
+TapWatch ( P2PdbgAction eAction, unsigned long nHubID, P2PeerMsg *pMsg, P2PeerCon *pConNext, LPCTNAM pName )
+{
+    Ring *r = g_ring.load ( std::memory_order_acquire );
+    if ( !r )
       return;
 
     // Claim a slot
@@ -898,7 +1464,6 @@ P2PdbgTap ( P2PdbgAction eAction, unsigned long nHubID, P2PeerMsg *pMsg, P2PeerC
     s->cbFull  = 0;
     s->note[0] = 0;
     wcsncpy_s ( s->topic, pName ? pName : L"", _TRUNCATE );
-    bool bPrepared = false;
     try
     {
       if ( pConNext )
@@ -906,38 +1471,14 @@ P2PdbgTap ( P2PdbgAction eAction, unsigned long nHubID, P2PeerMsg *pMsg, P2PeerC
         const P2Paddr oNext = pConNext->CopyP2Paddress ( );
         wcsncpy_s ( s->note, oNext.c_wstr ( ) ? oNext.c_wstr ( ) : L"", _TRUNCATE );
       }
-      // The image, exactly as the send path takes it (P2Peerio::Send):
-      // trimmed, prepared, copied, released. Trim drops only the heap's free
-      // tail; the message and everything a handler does with it afterwards
-      // are unchanged. A message that already has an image prepared is in
-      // somebody's hands: that image is copied and left alone
-      if ( !pMsg->P2Piomage ( ) )
-      {
-        pMsg->TrimP2Piomage    ( );
-        pMsg->PrepareP2Piomage ( ~(DWORD)0 );
-        bPrepared = true;
-      }
-      const void    *pv = pMsg->P2Piomage ( );
-      const unsigned cb = pv ? pMsg->P2PiomageSize ( ) : 0;
-      s->cbFull = cb;
-      if ( pv && cb )
-      {
-        const unsigned n = cb <= kImageCap ? cb : (unsigned)kImageCap;
-        std::memcpy ( s->image, pv, n );
-        s->cbImage = n;
-      }
     }
-    catch ( ... )
-    {
-      s->cbImage = 0;
-    }
-    if ( bPrepared )
-    {
-      try { pMsg->ReleaseP2Piomage ( ); } catch ( ... ) { }
-    }
+    catch ( ... ) { }
+    // The image (bounded), refer CopyImage
+    s->cbFull = CopyImage ( pMsg, s->image, kImageCap, s->cbImage );
 
     // Publish
     s->seq.store ( pos + 1, std::memory_order_release );
+}
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -987,6 +1528,28 @@ P2PdbgStartup ( )
       std::wstring sBind;
       if ( !Env ( L"P2P_DEBUG_HUB_BIND", sBind ) || sBind.empty ( ) )
         sBind = L"127.0.0.1";
+
+      // v1 §2
+      std::wstring sHold;
+      int nHoldMode = HoldMode_Safe;
+      if ( Env ( L"P2P_DEBUG_HUB_HOLD", sHold ) && !sHold.empty ( ) )
+      {
+        if      ( sHold == L"force" ) nHoldMode = HoldMode_Force;
+        else if ( sHold == L"off"   ) nHoldMode = HoldMode_Off;
+        else if ( sHold != L"safe"  )
+        {
+          std::fprintf ( stderr, "P2P_DEBUG_HUB: P2P_DEBUG_HUB_HOLD=%s is not safe, force or off; using safe\n"
+                       , U8 ( sHold ).c_str ( ) );
+          std::fflush  ( stderr );
+        }
+      }
+      g_holdMode.store ( nHoldMode, std::memory_order_relaxed );
+      g_sDbgAddr = sAddr;
+      {
+        HoldState& s = Holds ( );
+        std::lock_guard<std::mutex> lk ( s.mx );
+        s.bClosing = false;
+      }
 
       WSADATA oWsa;
       if ( WSAStartup ( MAKEWORD(2,2), &oWsa ) != 0 )

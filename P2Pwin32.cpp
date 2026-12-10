@@ -22,6 +22,8 @@
 #include "P2PeerExplorer.h"
 #ifdef P2P_DEBUG_HUB
 #include "P2PeerDebug.h"      // debug-hub-v0: hooks, startup, registry snapshot
+#include "P2PeerCon232.h"     // debug-hub-v1: serial / DMX connections refuse holds
+#include "P2PeerConDmx.h"
 #include <typeinfo>
 #endif
 #include <shared_mutex>
@@ -3498,6 +3500,9 @@ P2PdbgSnapshot ( std::vector<P2PdbgHubInfo>& vHubs )
         const P2Paddr oPeer = pCon->CopyP2Paddress ( );
         if ( oPeer.c_wstr ( ) && *oPeer.c_wstr ( ) )
           h.vPeers.push_back ( oPeer.c_wstr ( ) );
+        // debug-hub-v1 §2: a hold would stall a serial or DMX512 line
+        if ( dynamic_cast<P2PeerCon232*> ( pCon ) || dynamic_cast<P2PeerConDmx*> ( pCon ) )
+          h.vSerial.push_back ( oPeer.c_wstr ( ) && *oPeer.c_wstr ( ) ? oPeer.c_wstr ( ) : L"(unnamed)" );
       }
       vHubs.push_back ( std::move ( h ) );
     }

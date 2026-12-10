@@ -13,10 +13,11 @@
 // implied. See the License for the specific language governing
 // permissions and limitations under the License.
 //
-//  P2PeerDebug.h - the in-process debug hub (debug-hub-v0)
+//  P2PeerDebug.h - the in-process debug hub (debug-hub-v0, v1)
 //
-//  The contract is TargetcoreTools/docs/debug-hub-v0.md, owned by the
-//  TargetcoreTools repo: a change to anything on the wire starts THERE.
+//  The contract is TargetcoreTools/docs/debug-hub-v0.md plus debug-hub-v1.md
+//  (D2: break and step), owned by the TargetcoreTools repo: a change to
+//  anything on the wire starts THERE.
 //
 //  COMPILED ONLY WITH P2P_DEBUG_HUB. Without the define this header declares
 //  nothing and P2PeerDebug.cpp is an empty translation unit, so Debug, Release,
@@ -33,7 +34,10 @@
 //    - three hooks (DispatchP2Pmsg, TryInlineDispatchP2Pmsg, RouteP2PeerMsg),
 //      each one relaxed load of g_dbgWatchers while nobody watches, which
 //      otherwise copy a bounded snapshot into a lock-free ring drained,
-//      decoded and sent on the debug hub's own pump.
+//      decoded and sent on the debug hub's own pump;
+//    - v1 holds: while a breakpoint, pause, step or hold exists, the
+//      dispatch hooks may stop the calling pump thread before it dispatches
+//      (debug-hub-v1.md §1), until the adapter resumes it or detaches.
 //
 #pragma once
 
@@ -54,8 +58,22 @@ class P2PeerCon;
 #define P2Pmsg_DbgBye       L"DbgBye"
 #define P2Pmsg_DbgReply     L"DbgReply"
 #define P2Pmsg_DbgTraffic   L"DbgTraffic"
+//  v1 (debug-hub-v1.md §3)
+#define P2Pmsg_DbgBreak     L"DbgBreak"
+#define P2Pmsg_DbgPause     L"DbgPause"
+#define P2Pmsg_DbgResume    L"DbgResume"
+#define P2Pmsg_DbgHeld      L"DbgHeld"
+#define P2Pmsg_DbgStop      L"DbgStop"
 
-//  Non-zero while an adapter watches. THE gate every hook reads, relaxed.
+//  THE gate every hook reads, relaxed: zero while nobody watches and
+//  nothing can be held. Bit P2PdbgGate_Watch is set while an adapter
+//  watches, bit P2PdbgGate_Hold while a breakpoint, pause, pending step or
+//  held pump exists (v1)
+enum : int
+{
+    P2PdbgGate_Watch = 1,
+    P2PdbgGate_Hold  = 2
+};
 extern std::atomic<int>  g_dbgWatchers;
 
 //  Set by TryInlineDispatchP2Pmsg around its call into DispatchP2Pmsg, so the
@@ -70,9 +88,14 @@ enum P2PdbgAction : unsigned char
     P2PdbgAct_Route    = 3
 };
 
-//  The hook body, called only after the g_dbgWatchers gate. Never blocks,
-//  never takes a lock a pump can wait on, never posts; a full ring counts a
-//  drop and returns. pConNext is the next hop for P2PdbgAct_Route, else 0.
+//  The hook body, called only after the g_dbgWatchers gate. pConNext is the
+//  next hop for P2PdbgAct_Route, else 0.
+//  Watch (v0): never blocks, never takes a lock a pump can wait on, never
+//  posts; a full ring counts a drop and returns.
+//  Hold (v1): for a dispatch or inline action only, and only with the hold
+//  bit set, it may stop the calling thread until the adapter resumes it.
+//  It is called where the message's handler would run next, so a hold is a
+//  slow handler as far as every lock is concerned (debug-hub-v1.md §1).
 void P2PdbgTap ( P2PdbgAction eAction, unsigned long nHubID
                , P2PeerMsg *pMsg, P2PeerCon *pConNext );
 
@@ -105,6 +128,7 @@ struct P2PdbgHubInfo
     unsigned      nPumpsMax = 0;    // GetP2PmsgHubPumpsMax
     std::vector<P2PdbgPumpInfo> vPumps;     // the hub's own pump first
     std::vector<std::wstring>   vPeers;     // each connection's peer address
+    std::vector<std::wstring>   vSerial;    // v1: RS-232 / DMX512 connections' peer addresses
 };
 void P2PdbgSnapshot ( std::vector<P2PdbgHubInfo>& vHubs );
 
