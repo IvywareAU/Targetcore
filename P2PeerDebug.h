@@ -13,10 +13,10 @@
 // implied. See the License for the specific language governing
 // permissions and limitations under the License.
 //
-//  P2PeerDebug.h - the in-process debug hub (debug-hub-v0, v1)
+//  P2PeerDebug.h - the in-process debug hub (debug-hub-v0, v1, v2)
 //
 //  The contract is TargetcoreTools/docs/debug-hub-v0.md plus debug-hub-v1.md
-//  (D2: break and step), owned by the TargetcoreTools repo: a change to
+//  (D2: break and step) and debug-hub-v2.md (D3: edit, inject, images), owned by the TargetcoreTools repo: a change to
 //  anything on the wire starts THERE.
 //
 //  COMPILED ONLY WITH P2P_DEBUG_HUB. Without the define this header declares

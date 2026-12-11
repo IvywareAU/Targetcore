@@ -58,6 +58,32 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.15.0.0, a MINOR on 3.14.0; runs on Msgcore 3.7.1 (gated on 4.0.0). No
+//  API, layout or wire change in any shipped build; a new opt-in build
+//  option, so it is not a patch.
+//
+//  THE IN-PROCESS DEBUG HUB, P2P_DEBUG_HUB (TargetcoreTools Phases 2, 3 and 5,
+//  debug-hub v0, v1, v2; the contract is TargetcoreTools/docs/debug-hub-v*.md).
+//  OFF BY DEFAULT AND WINDOWS ONLY: without the option P2PeerDebug.cpp is an
+//  empty translation unit, and Debug, Release, DebugLib and ReleaseLib carry
+//  no debug-hub code, symbol or export (Release exports 1119, as 3.14.0). With
+//  it, a process started with P2P_DEBUG_HUB_PORT set runs its own root hub, an
+//  authenticated TCP service for one debugger (TargetcoreTools' DAP adapter)
+//  speaking the kgn-attach record grammar. v0 observes: hub tree, pump threads,
+//  queues and a decoded traffic tail, through three hooks that cost one relaxed
+//  load while nobody watches. v1 holds a pump at dispatch for a breakpoint,
+//  pause or step until the adapter resumes it or leaves (P2P_DEBUG_HUB_HOLD=off
+//  disables; refused while an RS-232 or DMX512 connection is up unless =force).
+//  v2 adds message images to the tail, field edits on a held message (applied
+//  by the held pump itself on resume, all or none) and injection of a message
+//  into a named hub; edit and inject are served only with
+//  P2P_DEBUG_HUB_WRITE=1. Also a fix found on the way: a post-bye close no
+//  longer ends the next adapter's link (6f368c4). Gates, Windows Debug x64:
+//  flagged ctest 122/122, unflagged 118/118. Linux is unchanged: the option is
+//  refused there at configure time.
+//
+//  BELOW IS THE 3.14.0 RATIONALE.
+//
 //  3.14.0.0, a MINOR on 3.13.0; runs on Msgcore 3.7.1 (gated on 4.0.0). No
 //  API, layout or wire change; a new opt-in behaviour, so it is not a patch.
 //
@@ -878,24 +904,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
-#define TARGETCORE_VERSION_MINOR  14
+#define TARGETCORE_VERSION_MINOR  15
 #define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,14,0,0
+#define TARGETCORE_VERSION_COMMAS 3,15,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.14.0.0"
+#define TARGETCORE_VERSION_STRING "3.15.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x030E0000 is 3.14.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x030F0000 is 3.15.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x030E0000
+#define TARGETCORE_VERSION_HEX    0x030F0000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -911,7 +937,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.14.0.0"
+#define TARGETCORE_VERSION_STRINGW L"3.15.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

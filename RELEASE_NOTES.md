@@ -3,6 +3,34 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.15.0
+
+A minor release that adds an optional, Windows-only debug hub for TargetcoreTools' debugger. It is
+compiled only when you ask for it: every build made without the option is the same as 3.14.0. The
+flat C API, every exported class layout and every wire format are unchanged. It needs Msgcore 3.7.1
+or later.
+
+- **`P2P_DEBUG_HUB`, a build option, off by default.** Configure with `-DP2P_DEBUG_HUB=ON`, or build
+  the `DebugHub` configuration in Visual Studio. It is refused on Linux.
+  - **Without it, nothing changes.** The debug-hub source compiles to nothing; Release still exports
+    the same 1119 functions, and no build carries debug-hub code.
+  - **With it, a process started with `P2P_DEBUG_HUB_PORT=<port>`** runs its own hub that one
+    debugger (the TargetcoreTools VS Code adapter) can attach to over an authenticated TCP
+    connection. Without that variable the hub does not start.
+- **What the debugger can do:**
+  - **Watch:** see the hub tree, pump threads and queues, and a decoded tail of the messages each
+    hub dispatches. While nobody watches, the cost is one memory read per message.
+  - **Break and step:** hold a pump before it handles a message that matches a breakpoint, or on
+    pause, then step it one message at a time. A held pump is always released when the debugger
+    resumes it or disconnects. `P2P_DEBUG_HUB_HOLD=off` turns holding off. Holding is refused while
+    the process has an RS-232 or DMX512 connection open, unless `P2P_DEBUG_HUB_HOLD=force`.
+  - **Change and replay:** edit fields of a held message before its handler sees it, and inject a
+    message into a named hub. Both need `P2P_DEBUG_HUB_WRITE=1` in the process's environment;
+    without it the debugger can only watch and hold. The debugger can also record traffic, with
+    each message's image, and replay it into another process.
+- **Fixed in the same work:** when a debugger detached, a delayed close could end the link of the
+  next debugger to attach within 200 ms.
+
 ## 3.14.0
 
 A minor release that adds an optional latency setting for Windows; nothing changes unless you set
