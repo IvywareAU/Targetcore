@@ -64,6 +64,9 @@ class P2PeerCon;
 #define P2Pmsg_DbgResume    L"DbgResume"
 #define P2Pmsg_DbgHeld      L"DbgHeld"
 #define P2Pmsg_DbgStop      L"DbgStop"
+//  v2 (debug-hub-v2.md §4, §5)
+#define P2Pmsg_DbgEdit      L"DbgEdit"
+#define P2Pmsg_DbgInject    L"DbgInject"
 
 //  THE gate every hook reads, relaxed: zero while nobody watches and
 //  nothing can be held. Bit P2PdbgGate_Watch is set while an adapter

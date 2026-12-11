@@ -42,6 +42,9 @@
 #include "MsgVect.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -50,6 +53,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -133,7 +137,8 @@ namespace
                                     , P2Pmsg_DbgWatch, P2Pmsg_DbgBye,  P2Pmsg_DbgReply
                                     , P2Pmsg_DbgTraffic
                                     , P2Pmsg_DbgBreak, P2Pmsg_DbgPause, P2Pmsg_DbgResume
-                                    , P2Pmsg_DbgHeld,  P2Pmsg_DbgStop };
+                                    , P2Pmsg_DbgHeld,  P2Pmsg_DbgStop
+                                    , P2Pmsg_DbgEdit,  P2Pmsg_DbgInject };
         for ( const wchar_t *s : k )
             if ( wcscmp ( p, s ) == 0 )
                 return true;
@@ -424,6 +429,260 @@ namespace
     }
 
     ///////////////////////////////////////////////////////////////////
+    //  v2 edits (debug-hub-v2.md §4). Applied by the debug hub to a COPY
+    //  rebuilt from the held image, and by the held pump to its own message
+    //  when it resumes; never by the debug hub to the live message
+    struct EditOp
+    {
+        std::wstring sPath;                     // "a/b", "@data" or "@raw"
+        std::string  sValue;                    // UTF-8, as the adapter sent it
+    };
+    struct EditErr
+    {
+        std::string code;                       // nofield, badvalue, toolarge
+        std::string text;
+    };
+
+    std::atomic<bool> g_bWrite { false };       // P2P_DEBUG_HUB_WRITE=1 (v2 §2)
+
+    std::string HexA ( const unsigned char *p, size_t n )
+    {
+        static const char k[] = "0123456789abcdef";
+        std::string s ( n * 2, '0' );
+        for ( size_t i = 0; i < n; ++i )
+        {
+            s[2 * i]     = k[p[i] >> 4];
+            s[2 * i + 1] = k[p[i] & 15];
+        }
+        return s;
+    }
+    bool UnHex ( const std::string& s, std::vector<unsigned char>& v )
+    {
+        std::string t;
+        for ( char c : s )
+            if ( c != ' ' ) t += c;
+        if ( t.rfind ( "0x", 0 ) == 0 || t.rfind ( "0X", 0 ) == 0 )
+            t = t.substr ( 2 );
+        if ( t.size ( ) % 2 )
+            return false;
+        v.clear ( );
+        v.reserve ( t.size ( ) / 2 );
+        auto nib = [] ( char c ) -> int
+        {
+            if ( c >= '0' && c <= '9' ) return c - '0';
+            if ( c >= 'a' && c <= 'f' ) return c - 'a' + 10;
+            if ( c >= 'A' && c <= 'F' ) return c - 'A' + 10;
+            return -1;
+        };
+        for ( size_t i = 0; i < t.size ( ); i += 2 )
+        {
+            const int h = nib ( t[i] ), l = nib ( t[i + 1] );
+            if ( h < 0 || l < 0 )
+                return false;
+            v.push_back ( (unsigned char)( h * 16 + l ) );
+        }
+        return true;
+    }
+
+    //  Decimal or 0x hex into a signed or unsigned 64-bit value
+    bool ParseInt ( const std::string& s, bool bUnsigned, long long& iOut, unsigned long long& uOut )
+    {
+        if ( s.empty ( ) )
+            return false;
+        const bool bHex = s.rfind ( "0x", 0 ) == 0 || s.rfind ( "0X", 0 ) == 0;
+        char *pEnd = nullptr;
+        errno = 0;
+        if ( bUnsigned || bHex )
+        {
+            if ( s[0] == '-' )
+                return false;
+            uOut = std::strtoull ( s.c_str ( ), &pEnd, bHex ? 16 : 10 );
+            iOut = (long long)uOut;
+            if ( !bUnsigned && uOut > (unsigned long long)LLONG_MAX )
+                return false;
+        }
+        else
+        {
+            iOut = std::strtoll ( s.c_str ( ), &pEnd, 10 );
+            uOut = (unsigned long long)iOut;
+        }
+        return errno == 0 && pEnd && *pEnd == 0;
+    }
+
+    //  One cell, by its Msgcore type (v2 §4). Msgcore's writers check the
+    //  type themselves and throw; anything they throw is a refusal
+    bool SetCell ( P3PmsgData& d, const std::string& v, EditErr& e )
+    {
+        const UCHAR t = d.DataType ( );
+        long long i = 0;
+        unsigned long long u = 0;
+        auto bad = [&] ( const std::string& why )
+        {
+            e = { "badvalue", why };
+            return false;
+        };
+        auto range = [&] ( long long lo, long long hi ) { return i >= lo && i <= hi; };
+        try
+        {
+            switch ( t )
+            {
+            case VBLockData_INT08:
+                if ( !ParseInt ( v, false, i, u ) || !range ( -128, 127 ) ) return bad ( "'" + v + "' is not an int8" );
+                d.c_char ( (char)i );
+                return true;
+            case VBLockData_INT16:
+                if ( !ParseInt ( v, false, i, u ) || !range ( -32768, 32767 ) ) return bad ( "'" + v + "' is not an int16" );
+                d.c_short ( (short)i );
+                return true;
+            case VBLockData_INT32:
+                if ( !ParseInt ( v, false, i, u ) || !range ( INT_MIN, INT_MAX ) ) return bad ( "'" + v + "' is not an int32" );
+                d.c_int ( (int)i );
+                return true;
+            case VBLockData_INT64:
+                if ( !ParseInt ( v, false, i, u ) ) return bad ( "'" + v + "' is not an int64" );
+                d.c_int64 ( (INT64)i );
+                return true;
+            case VBLockData_UINT32:
+                if ( !ParseInt ( v, true, i, u ) || u > UINT_MAX ) return bad ( "'" + v + "' is not a uint32" );
+                d.c_uint ( (unsigned int)u );
+                return true;
+            case VBLockData_UINT64:
+                if ( !ParseInt ( v, true, i, u ) ) return bad ( "'" + v + "' is not a uint64" );
+                d.c_uint64 ( (UINT64)u );
+                return true;
+            case VBLockData_TIME32:
+                if ( !ParseInt ( v, true, i, u ) || u > UINT_MAX ) return bad ( "'" + v + "' is not a time32" );
+                d.c_time ( (unsigned int)u );
+                return true;
+            case VBLockData_TIME64:
+                if ( !ParseInt ( v, false, i, u ) ) return bad ( "'" + v + "' is not a time64" );
+                d.c_time64 ( (__int64)i );
+                return true;
+            case VBLockData_BOOL:
+                if      ( v == "true"  || v == "1" ) d.c_bool ( true );
+                else if ( v == "false" || v == "0" ) d.c_bool ( false );
+                else return bad ( "'" + v + "' is not a bool (true, false, 1, 0)" );
+                return true;
+            case VBLockData_FLOAT:
+            case VBLockData_DOUBLE:
+            {
+                char *pEnd = nullptr;
+                errno = 0;
+                const double x = std::strtod ( v.c_str ( ), &pEnd );
+                if ( v.empty ( ) || errno || !pEnd || *pEnd ) return bad ( "'" + v + "' is not a number" );
+                if ( t == VBLockData_FLOAT ) d.c_float ( (float)x );
+                else                         d.c_double ( x );
+                return true;
+            }
+            case VBLockData_WCHAR:
+            {
+                const std::wstring w = W ( v );
+                if ( w.size ( ) != 1 ) return bad ( "a wchar takes one character" );
+                d.c_wchar ( w[0] );
+                return true;
+            }
+            default:
+                break;
+            }
+            if ( t >= VBLockData_WSTR08 && t <= VBLockData_WSTR32var )
+            {
+                const std::wstring w = W ( v );
+                d.c_wcscpy ( w.c_str ( ), w.size ( ) );
+                return true;
+            }
+            if ( IsBlobType ( t ) )
+            {
+                std::vector<unsigned char> b;
+                if ( !UnHex ( v, b ) ) return bad ( "a blob takes hex bytes" );
+                d.c_vBlob ( b.empty ( ) ? "" : (const void*)b.data ( ), b.size ( ) );
+                return true;
+            }
+            return bad ( std::string ( "a " ) + U8 ( TypeName ( t ) ) + " cell can't be edited"
+                         " (Msgcore has no writer for it, or it has no value)" );
+        }
+        catch ( ... )
+        {
+            e = { "toolarge", "Msgcore refused the value for this cell" };
+            return false;
+        }
+    }
+
+    //  The cell at segs[k..] under oItem, set to v. Names as Walk shows them
+    bool SetPath ( P3PmsgItem& oItem, const std::vector<std::wstring>& segs, size_t k
+                 , const std::string& v, EditErr& e )
+    {
+        P3PmsgCurs oCurs ( oItem );
+        for ( int i = 0; oCurs.Goto ( i ); ++i )
+        {
+            LPCWSTR pName = oCurs.c_wstr ( );
+            if ( !pName || segs[k] != pName )
+                continue;
+            if ( oCurs.IsList ( ) || oCurs.IsVect ( ) )
+            {
+                e = { "badvalue", "a list or vect can't be edited" };
+                return false;
+            }
+            if ( k + 1 == segs.size ( ) )
+            {
+                if ( oCurs.r_data ( ).DataType ( ) == VBLockData_NULL )
+                {
+                    e = { "badvalue", "the cell has no value to edit" };
+                    return false;
+                }
+                return SetCell ( oCurs.r_data ( ), v, e );
+            }
+            if ( oCurs.IsItem ( ) )
+                return SetPath ( oCurs.r_item ( ), segs, k + 1, v, e );
+            break;
+        }
+        e = { "nofield", "no field '" + U8 ( segs[k] ) + "'" };
+        return false;
+    }
+
+    bool ApplyEdit ( P2PeerMsg& oMsg, const EditOp& op, EditErr& e )
+    {
+        try
+        {
+            P3PmsgItem& oData = oMsg.r_datn ( );
+            if ( op.sPath == L"@raw" || op.sPath == L"@data" )
+            {
+                P3PmsgData& d = oData.r_data ( );
+                if ( d.DataType ( ) == VBLockData_NULL )
+                {
+                    e = { "nofield", "the message has no own data cell" };
+                    return false;
+                }
+                if ( op.sPath == L"@raw" && !IsBlobType ( d.DataType ( ) ) )
+                {
+                    e = { "nofield", "the message's data is not a raw blob; use @data" };
+                    return false;
+                }
+                return SetCell ( d, op.sValue, e );
+            }
+            std::vector<std::wstring> segs;
+            std::wstring seg;
+            for ( wchar_t c : op.sPath )
+            {
+                if ( c == L'/' ) { segs.push_back ( seg ); seg.clear ( ); }
+                else seg += c;
+            }
+            segs.push_back ( seg );
+            for ( const std::wstring& x : segs )
+                if ( x.empty ( ) )
+                {
+                    e = { "nofield", "empty segment in '" + U8 ( op.sPath ) + "'" };
+                    return false;
+                }
+            return SetPath ( oData, segs, 0, op.sValue, e );
+        }
+        catch ( ... )
+        {
+            e = { "toolarge", "Msgcore refused the edit" };
+            return false;
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////
     //  v1 holds (debug-hub-v1.md)
     //  NOTES: One mutex guards the whole hold state. Pump threads take it
     //         only while the gate's hold bit is set, which is debugging, not
@@ -451,6 +710,7 @@ namespace
         unsigned                   cbFull    = 0;
         bool                       bReported = false;
         int                        resume    = Resume_None;
+        std::vector<EditOp>        vEdits;      // v2 §4: applied by the pump on resume
     };
 
     struct HoldState
@@ -609,6 +869,23 @@ namespace
         s.mapHeld.erase ( nThread );
         HoldGate ( s );
         s.cv.notify_all ( );                    // TearDown waits for the map to empty
+        std::vector<EditOp> vEdits;
+        vEdits.swap ( pHeld->vEdits );
+        lk.unlock ( );
+
+        // v2 §4, §7: this thread owns the message again; the edits already
+        // succeeded on a copy of its image, so they apply here unless the
+        // live message differs from that image
+        for ( const EditOp& op : vEdits )
+        {
+            EditErr e;
+            if ( !ApplyEdit ( *pMsg, op, e ) )
+            {
+                std::fprintf ( stderr, "P2P_DEBUG_HUB: hold %llu: edit of %s not applied (%s: %s)\n"
+                             , pHeld->nHold, U8 ( op.sPath ).c_str ( ), e.code.c_str ( ), e.text.c_str ( ) );
+                std::fflush  ( stderr );
+            }
+        }
     }
 
     ///////////////////////////////////////////////////////////////////
@@ -781,6 +1058,8 @@ namespace
             else if ( sId == P2Pmsg_DbgPause  && HoldsServed ( ) ) OnPause  ( );
             else if ( sId == P2Pmsg_DbgResume && HoldsServed ( ) ) OnResume ( pMsg );
             else if ( sId == P2Pmsg_DbgHeld   && HoldsServed ( ) ) OnHeld   ( );
+            else if ( sId == P2Pmsg_DbgEdit   && HoldsServed ( ) && WriteServed ( ) ) OnEdit ( pMsg );
+            else if ( sId == P2Pmsg_DbgInject && WriteServed ( ) ) OnInject ( pMsg );
             else
                 Reply ( sId, { Rec ( { "error", "unknown", "request not served by this node" } ) } );
         }
@@ -813,11 +1092,18 @@ namespace
         void OnHello ( )
         {
             const View v = Snapshot ( );
+            // v1 adds break step, v2 image (always) and edit inject (opt-in, v2 §2)
+            std::string sCap = Rec ( { "cap", "tree", "pumps", "watch", "decode" } );
+            sCap.pop_back ( );
+            if ( HoldsServed ( ) )                 sCap += "\tbreak\tstep";
+            sCap += "\timage";
+            if ( HoldsServed ( ) && WriteServed ( ) ) sCap += "\tedit";
+            if ( WriteServed ( ) )                 sCap += "\tinject";
+            sCap += '\n';
             Reply ( P2Pmsg_DbgHello,
                     { Rec ( { "hello", "kgn-attach", "2", std::to_string ( GetCurrentProcessId ( ) )
                             , U8 ( m_sExe ), U8 ( v.sRoot ) } )
-                    , HoldsServed ( ) ? Rec ( { "cap", "tree", "pumps", "watch", "decode", "break", "step" } )
-                                      : Rec ( { "cap", "tree", "pumps", "watch", "decode" } ) } );
+                    , sCap } );
         }
 
         void OnTree ( )
@@ -912,14 +1198,15 @@ namespace
                 sArg.assign ( pMsg->Data ( ), n );
             while ( !sArg.empty ( ) && ( sArg.back ( ) == '\n' || sArg.back ( ) == '\r' || sArg.back ( ) == '\0' ) )
                 sArg.pop_back ( );
-            if ( sArg == "1" )
+            if ( sArg == "1" || sArg == "2" )
             {
                 if ( !StartWatch ( ) )
                 {
                     Reply ( P2Pmsg_DbgWatch, { Rec ( { "error", "internal", "no memory for the traffic ring" } ) } );
                     return;
                 }
-                Reply ( P2Pmsg_DbgWatch, { Rec ( { "watching", "1" } ) } );
+                m_bImages = sArg == "2";            // v2 §3
+                Reply ( P2Pmsg_DbgWatch, { Rec ( { "watching", sArg } ) } );
             }
             else if ( sArg == "0" )
             {
@@ -927,7 +1214,7 @@ namespace
                 Reply ( P2Pmsg_DbgWatch, { Rec ( { "watching", "0" } ) } );
             }
             else
-                Reply ( P2Pmsg_DbgWatch, { Rec ( { "error", "unknown", "DbgWatch takes 1 or 0" } ) } );
+                Reply ( P2Pmsg_DbgWatch, { Rec ( { "error", "unknown", "DbgWatch takes 2, 1 or 0" } ) } );
         }
 
         void OnBye ( )
@@ -1171,6 +1458,236 @@ namespace
             Reply ( P2Pmsg_DbgHeld, vRecs );
         }
 
+        ///////////////////////////////////////////////////////////////
+        //  v2: edit and inject (debug-hub-v2.md §4, §5)
+        static bool WriteServed ( )
+        {
+            return g_bWrite.load ( std::memory_order_relaxed );
+        }
+
+        void OnEdit ( P2PeerMsg *pMsg )
+        {
+            auto fail = [&] ( const std::string& code, const std::string& text )
+            {
+                Reply ( P2Pmsg_DbgEdit, { Rec ( { "error", code, text } ) } );
+            };
+            unsigned long long nHold = 0;
+            std::vector<EditOp> vOps;
+            for ( const auto& r : Records ( Payload ( pMsg ) ) )
+            {
+                if ( r.size ( ) < 4 || r[0] != "set" )
+                    return fail ( "badvalue", "DbgEdit takes 'set <hold> <path> <value>' records" );
+                char *pEnd = nullptr;
+                const unsigned long long n = std::strtoull ( r[1].c_str ( ), &pEnd, 10 );
+                if ( !pEnd || *pEnd || n == 0 || ( nHold && n != nHold ) )
+                    return fail ( "badvalue", "one DbgEdit edits one hold; bad hold '" + r[1] + "'" );
+                nHold = n;
+                vOps.push_back ( { W ( r[2] ), r[3] } );
+            }
+            if ( vOps.empty ( ) )
+                return fail ( "badvalue", "DbgEdit has no 'set' record" );
+
+            // The held image, copied under the lock
+            std::vector<unsigned char> vImage;
+            unsigned cbFull = 0;
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                const Held *h = FindHold ( s, nHold );
+                if ( !h )
+                    return fail ( "notheld", "hold " + std::to_string ( nHold ) + " is not held" );
+                vImage = h->vImage;
+                cbFull = h->cbFull;
+            }
+            if ( vImage.empty ( ) )
+                return fail ( "toolarge", "the held message is " + std::to_string ( cbFull )
+                                          + " bytes, over the 64 KB a hold copies" );
+
+            // All or none, on a copy (v2 §4)
+            std::vector<unsigned char> vEdited;
+            std::wstring sFields;
+            try
+            {
+                P2PeerMsg oCopy ( *reinterpret_cast<const VBListIOmage*> ( vImage.data ( ) ) );
+                for ( const EditOp& op : vOps )
+                {
+                    EditErr e;
+                    if ( !ApplyEdit ( oCopy, op, e ) )
+                        return fail ( e.code, U8 ( op.sPath ) + ": " + e.text );
+                }
+                std::vector<unsigned char> v ( kHeldImageCap );
+                unsigned cbCopied = 0;
+                const unsigned cb = CopyImage ( &oCopy, v.data ( ), v.size ( ), cbCopied );
+                if ( !cbCopied || cbCopied != cb )
+                    return fail ( "toolarge", "the edited message is over 64 KB" );
+                v.resize ( cbCopied );
+                vEdited.swap ( v );
+                sFields = DecodeFields ( oCopy, kHeldFieldsCap );
+            }
+            catch ( ... )
+            {
+                return fail ( "badvalue", "the held image could not be rebuilt" );
+            }
+
+            {
+                HoldState& s = Holds ( );
+                std::lock_guard<std::mutex> lk ( s.mx );
+                Held *h = FindHold ( s, nHold );
+                if ( !h )
+                    return fail ( "notheld", "hold " + std::to_string ( nHold ) + " was resumed meanwhile" );
+                h->vImage.swap ( vEdited );
+                h->cbFull = (unsigned)h->vImage.size ( );
+                h->vEdits.insert ( h->vEdits.end ( ), vOps.begin ( ), vOps.end ( ) );
+            }
+            Reply ( P2Pmsg_DbgEdit, { Rec ( { "edited", std::to_string ( nHold ), U8 ( sFields ) } ) } );
+        }
+
+        //  The held entry with this hold number, still held. Under Holds().mx
+        static Held* FindHold ( HoldState& s, unsigned long long nHold )
+        {
+            for ( auto& kv : s.mapHeld )
+                if ( kv.second->nHold == nHold && kv.second->resume == Resume_None )
+                    return kv.second;
+            return nullptr;
+        }
+
+        //  Posts pMsg to the pump of the in-process hub nHubID (its own pump
+        //  has the hub's ID). From a worker thread: PostP2Pmsg refuses a post
+        //  from one hub's pump to another hub's, and this runs on the debug
+        //  hub's pump. The worker only enqueues, so the join is short. On a
+        //  refusal PostP2Pmsg has already released the message
+        static bool PostToHub ( P2PeerMsg *pNew, unsigned long nHubID )
+        {
+            bool bOk = false;
+            std::thread t ( [&] ( )
+            {
+                try
+                {
+                    PostP2Pmsg ( pNew, (P2PumpID)nHubID );
+                    bOk = true;
+                }
+                catch ( ... ) { }
+            } );
+            t.join ( );
+            return bOk;
+        }
+
+        void OnInject ( P2PeerMsg *pMsg )
+        {
+            const size_t cbReq = pMsg ? pMsg->DataSize ( ) : 0;
+            if ( cbReq > kPayloadCap )
+            {
+                Reply ( P2Pmsg_DbgInject, { Rec ( { "error", "toolarge", "the request is over "
+                                                    + std::to_string ( kPayloadCap ) + " bytes" } ) } );
+                return;
+            }
+            unsigned n = 0;
+            auto fail = [&] ( const std::string& code, const std::string& text )
+            {
+                Reply ( P2Pmsg_DbgInject, { Rec ( { "error", code, text + " (" + std::to_string ( n )
+                                                    + " posted before it)" } ) } );
+            };
+            const auto vRecs = Records ( Payload ( pMsg ) );
+            if ( vRecs.empty ( ) )
+                return fail ( "badvalue", "DbgInject has no 'inject' record" );
+            std::vector<P2PdbgHubInfo> vHubs;
+            P2PdbgSnapshot ( vHubs );
+            for ( const auto& r : vRecs )
+            {
+                if ( r.size ( ) < 7 || r[0] != "inject" )
+                    return fail ( "badvalue", "DbgInject takes 'inject <kind> <hub> <src> <dst> <topic> <data>' records" );
+                const std::string& sKind = r[1];
+                std::wstring sHub = W ( r[2] );
+                const std::wstring sSrc = W ( r[3] ), sDst = W ( r[4] ), sTopic = W ( r[5] );
+                const std::string& sData = r[6];
+                P2PeerMsg *pNew = nullptr;
+                if ( sKind == "image" )
+                {
+                    std::vector<unsigned char> v;
+                    if ( !UnHex ( sData, v ) || v.size ( ) < 16 )
+                        return fail ( "badvalue", "inject image takes a message image in hex" );
+                    // As P2Peerio::RecvP2PeerMsg: a new[] buffer the message adopts
+                    // on success; on a refusal it is still ours
+                    char *pBuf = new char[v.size ( ) + 4];
+                    std::memcpy ( pBuf, v.data ( ), v.size ( ) );
+                    try
+                    {
+                        pNew = new P2PeerMsg ( (VBListIOmage*)pBuf, (VBLsize)v.size ( ) );
+                    }
+                    catch ( ... )
+                    {
+                        delete[] pBuf;
+                        return fail ( "badvalue", "the image failed the frame checks" );
+                    }
+                    try
+                    {
+                        LPCTNAM pName = pNew->c_name ( );
+                        if ( !sTopic.empty ( ) && ( !pName || sTopic != pName ) )
+                        {
+                            delete pNew;
+                            return fail ( "badvalue", "inject image keeps the image's topic; leave topic empty" );
+                        }
+                        if ( !sDst.empty ( ) ) pNew->SetDestin ( sDst.c_str ( ) );
+                        if ( !sSrc.empty ( ) ) pNew->SetSource ( sSrc.c_str ( ) );
+                        if ( sHub.empty ( ) && pNew->GetDestin ( ) )
+                            sHub = pNew->GetDestin ( );
+                    }
+                    catch ( ... )
+                    {
+                        delete pNew;
+                        return fail ( "badvalue", "the image's addresses could not be set" );
+                    }
+                }
+                else if ( sKind == "text" || sKind == "hex" )
+                {
+                    if ( sHub.empty ( ) ) sHub = sDst;
+                    if ( sHub.empty ( ) || sTopic.empty ( ) )
+                        return fail ( "badvalue", "inject " + sKind + " needs a hub (or dst) and a topic" );
+                    std::vector<unsigned char> v;
+                    if ( sKind == "text" )
+                    {
+                        const std::wstring w = W ( sData );
+                        const size_t cb = ( w.size ( ) + 1 ) * sizeof ( wchar_t );
+                        v.resize ( cb );
+                        std::memcpy ( v.data ( ), w.c_str ( ), cb );
+                    }
+                    else if ( !UnHex ( sData, v ) )
+                        return fail ( "badvalue", "inject hex takes hex bytes" );
+                    const std::wstring sFrom = sSrc.empty ( ) ? m_sAddr : sSrc;
+                    const std::wstring sTo   = sDst.empty ( ) ? sHub : sDst;
+                    try
+                    {
+                        pNew = new P2PeerMsg ( sFrom.c_str ( ), sTo.c_str ( ), sTopic.c_str ( )
+                                             , v.empty ( ) ? nullptr : (const void*)v.data ( ), (P2Psize_t)v.size ( ) );
+                    }
+                    catch ( ... )
+                    {
+                        return fail ( "badvalue", "the message could not be built" );
+                    }
+                }
+                else
+                    return fail ( "badvalue", "inject kind is image, text or hex, not '" + sKind + "'" );
+
+                // The hub it goes to: in this process, and not the debug hub
+                unsigned long nHubID = 0;
+                for ( const P2PdbgHubInfo& h : vHubs )
+                    if ( h.sAddr == sHub && h.sAddr != m_sAddr && h.sAddr != kAdapterAddr )
+                    {
+                        nHubID = h.nHubID;
+                        break;
+                    }
+                if ( !nHubID )
+                {
+                    delete pNew;
+                    return fail ( "badvalue", "no hub '" + U8 ( sHub ) + "' in this process to post to" );
+                }
+                if ( !PostToHub ( pNew, nHubID ) )
+                    return fail ( "internal", "hub '" + U8 ( sHub ) + "' refused the message (its queue is full or it is closing)" );
+                ++n;
+            }
+            Reply ( P2Pmsg_DbgInject, { Rec ( { "injected", std::to_string ( n ) } ) } );
+        }
+
         //  Pushes a DbgStop for every hold not reported yet (v1 §4)
         void ReportStops ( )
         {
@@ -1239,6 +1756,7 @@ namespace
             m_bWatching = false;
             if ( bFlush )
                 Drain ( false );                // what was seen before the stop
+            m_bImages = false;
         }
 
         //  Takes every published slot; formats and sends unless bDiscard
@@ -1322,6 +1840,10 @@ namespace
             if ( IsDbgTopic ( sTopic.c_str ( ) ) || sSrc == m_sAddr || sDst == m_sAddr )
                 return std::string ( );
 
+            if ( m_bImages )                    // v2 §3: the image, when the ring kept all of it
+                return Rec ( { "msg", std::to_string ( ++m_nSeq ), U8 ( HubAddr ( s.hub ) ), ActionText ( s.act )
+                             , U8 ( sSrc ), U8 ( sDst ), U8 ( sTopic ), U8 ( sFields ), U8 ( s.note )
+                             , s.cbImage && s.cbImage == s.cbFull ? HexA ( s.image, s.cbImage ) : std::string ( ) } );
             return Rec ( { "msg", std::to_string ( ++m_nSeq ), U8 ( HubAddr ( s.hub ) ), ActionText ( s.act )
                          , U8 ( sSrc ), U8 ( sDst ), U8 ( sTopic ), U8 ( sFields ), U8 ( s.note ) } );
         }
@@ -1331,6 +1853,7 @@ namespace
         P2PconID                             m_nAdapterCon = 0;
         P2PconID                             m_nCloseCon   = 0;
         bool                                 m_bWatching   = false;
+        bool                                 m_bImages     = false;     // DbgWatch 2
         bool                                 m_bTickArmed  = false;
         unsigned long long                   m_nSeq        = 0;
         std::map<unsigned long, std::wstring> m_mapHubAddr;
@@ -1544,6 +2067,9 @@ P2PdbgStartup ( )
         }
       }
       g_holdMode.store ( nHoldMode, std::memory_order_relaxed );
+      // v2 §2: edit and inject only when asked for
+      std::wstring sWrite;
+      g_bWrite.store ( Env ( L"P2P_DEBUG_HUB_WRITE", sWrite ) && sWrite == L"1", std::memory_order_relaxed );
       g_sDbgAddr = sAddr;
       {
         HoldState& s = Holds ( );
