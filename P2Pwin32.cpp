@@ -583,8 +583,37 @@ class P2PmsgPumpRegistry
 static P2PmsgPumpRegistry                                   s_ThreadID_P2PmsgPump;
 static CRITICAL_SECTION                                     s_oCSectionP2PmsgPump;
 
-CMap<DWORD_PTR,DWORD_PTR,P2PmsgHubID,P2PmsgHubID> s_P2PmsgCon_HubID;
-CMap<DWORD_PTR,DWORD_PTR,P2PmsgHubID,P2PmsgHubID> s_P2PexpCon_HubID;
+//  Connection -> hub registries, one for hub connections and one for explorer
+//  connections, keyed on the P2PeerCon's raw ADDRESS (refer the F-S5-5 notes
+//  at DropP2PmsgCon/ReleaseP2PmsgCon on why every release must RemoveKey).
+//  NOTES: A std::unordered_map behind CMap's three calls since the MFC -> std
+//         substitution (MFC_COLLECTIONS_PLAN.md, stage 4), so the twenty-odd
+//         call sites read exactly as before. That matters for Lookup, whose
+//         CMap contract several of them lean on: a miss returns FALSE and
+//         leaves the out-parameter alone (the two-registry tests chain one
+//         variable through both lookups).
+//       : No lock of its own, as before: callers hold s_oCSectionP2PmsgHub.
+class P2PconHubRegistry
+{
+  public:
+    BOOL
+      Lookup ( DWORD_PTR nKey, P2PmsgHubID& rnHubID ) const
+      { const auto it = m_oMap.find ( nKey );
+        if ( it == m_oMap.end ( ) )
+          return FALSE;
+        rnHubID = it->second;
+        return TRUE; }
+    void
+      SetAt ( DWORD_PTR nKey, P2PmsgHubID nHubID )
+      { m_oMap[nKey] = nHubID; }
+    BOOL
+      RemoveKey ( DWORD_PTR nKey )
+      { return m_oMap.erase ( nKey ) != 0; }
+  private:
+    std::unordered_map<DWORD_PTR, P2PmsgHubID>             m_oMap;
+};
+P2PconHubRegistry s_P2PmsgCon_HubID;
+P2PconHubRegistry s_P2PexpCon_HubID;
 P2Pmsg* ReleaseP2Pmsg ( P2Pmsg *pP2Pmsg );   // Fwd decl: defined below, used by ~P2PmsgPump()
 class P2PmsgPump
 {
