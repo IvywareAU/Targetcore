@@ -31,6 +31,7 @@
 #include <unordered_map>
 #include <vector>
 #include <list>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <mutex>
@@ -676,14 +677,10 @@ class P2PmsgPump
           //        would otherwise leak - along with their pP3PmsgItem - when
           //        the pump is destroyed.  These are owned by the pump and were
           //        never dispatched, so releasing them here cannot double-free.
-          while ( m_oCListP2Pmsg.GetCount() )
-            ReleaseP2Pmsg ( m_oCListP2Pmsg.RemoveHead() );
-          while ( m_oCListP2PmsgPit.GetCount() )
-          {
-            P2Pmsg *pPit = m_oCListP2PmsgPit.RemoveHead();
-            UnfilePITimer ( pPit->iPitimeID );
-            ReleaseP2Pmsg ( pPit );
-          }
+          while ( !m_oP2PmsgQue.empty() )
+            { P2Pmsg *p = m_oP2PmsgQue.front(); m_oP2PmsgQue.pop_front(); ReleaseP2Pmsg ( p ); }
+          while ( !m_oP2PmsgPit.empty() )
+            { P2Pmsg *p = m_oP2PmsgPit.front(); m_oP2PmsgPit.pop_front(); UnfilePITimer ( p->iPitimeID ); ReleaseP2Pmsg ( p ); }
 
           // Resources
           DeleteCriticalSection ( &m_oCSection );
@@ -706,13 +703,10 @@ class P2PmsgPump
       void
         Verify ( )
         {
-          POSITION pos;
-          pos = m_oCListP2PmsgPit.GetHeadPosition();
-          while ( pos )
-            VerifyP2Pmsg ( m_oCListP2PmsgPit.GetNext(pos) );
-          pos = m_oCListP2Pmsg.GetHeadPosition();
-          while ( pos )
-            VerifyP2Pmsg ( m_oCListP2Pmsg.GetNext(pos) );
+          for ( P2Pmsg *p : m_oP2PmsgPit )
+            VerifyP2Pmsg ( p );
+          for ( P2Pmsg *p : m_oP2PmsgQue )
+            VerifyP2Pmsg ( p );
         }
 
     // Patterns
@@ -829,9 +823,11 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
     public:
       P2Pmsg*
         GetP2Pmsg ( )
-        { if ( m_oCListP2Pmsg.GetCount() )
-            return m_pP2Pmsg = m_oCListP2Pmsg.RemoveHead();
-          return m_pP2Pmsg = 0;
+        { if ( m_oP2PmsgQue.empty() )
+            return m_pP2Pmsg = 0;
+          m_pP2Pmsg = m_oP2PmsgQue.front();
+          m_oP2PmsgQue.pop_front();
+          return m_pP2Pmsg;
         };
       UINT
         PutP2Pmsg ( P2Pmsg *pP2Pmsg, bool bPrepend, bool bVerify = true )
@@ -840,7 +836,7 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
           {
             //  THE ONE PUMP VERIFY THAT STAYS ON IN RELEASE (T6).  This is where
             //  every message enters the FIFO - nothing else adds to
-            //  m_oCListP2Pmsg - including every message received off the wire,
+            //  m_oP2PmsgQue - including every message received off the wire,
             //  and P2PeerMsg::AssertValid's tree walk (parent links, item
             //  counts) is not obviously covered by the ingress heap walk.  So
             //  it stays on the untrusted path, unconditionally, as before.
@@ -857,9 +853,9 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
             if ( pP2Pmsg->pTarget == nullptr )
               pP2Pmsg -> pTarget = m_pTarget;
             if ( bPrepend )
-              m_oCListP2Pmsg.AddHead ( pP2Pmsg );
+              m_oP2PmsgQue.push_front ( pP2Pmsg );
             else
-              m_oCListP2Pmsg.AddTail ( pP2Pmsg );
+              m_oP2PmsgQue.push_back  ( pP2Pmsg );
 
             if ( !pP2Pmsg->nHubThreadID )
               pP2Pmsg->nHubThreadID = m_nThreadId;
@@ -888,7 +884,7 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
             Wakeup ( m_nThreadId );   // self-elides when producer == pump thread
           }
           //VerifyP2Pmsg ( pP2Pmsg ); problems because pP2Pmsg may no longer exist
-          return (UINT)m_oCListP2Pmsg.GetCount();
+          return (UINT)m_oP2PmsgQue.size();
         };
       BOOL
         Wakeup ( DWORD nP2PumpID )
@@ -925,33 +921,22 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
         SetTimer ( P2Pmsg *pP2Pmsg )
         {
           pP2Pmsg -> iPitimeID = MakeTimerID();
-          POSITION pos = m_oCListP2PmsgPit.GetTailPosition();
-          while ( pos )
-          {
-            if ( m_oCListP2PmsgPit.GetAt(pos)->iPitime
-                                          <= pP2Pmsg->iPitime )
-            {
-              m_oCListP2PmsgPit.InsertAfter ( pos, pP2Pmsg );
-              return pP2Pmsg->iPitimeID;
-            }
-            m_oCListP2PmsgPit.GetPrev ( pos );
-          };
-          m_oCListP2PmsgPit.AddHead ( pP2Pmsg );
+          auto it = m_oP2PmsgPit.end();
+          while ( it != m_oP2PmsgPit.begin() &&
+                  (*std::prev(it))->iPitime > pP2Pmsg->iPitime )
+            --it;
+          m_oP2PmsgPit.insert ( it, pP2Pmsg );
           return pP2Pmsg->iPitimeID;
         }
       P2Pmsg*
         KillTimer ( UINT uPitimerID )
         {
-          P2Pmsg  *pP2Pmsg = 0; 
-          POSITION     pos = m_oCListP2PmsgPit.GetHeadPosition();
-          POSITION     posKill;
-          while ( pos )
+          for ( auto it = m_oP2PmsgPit.begin(); it != m_oP2PmsgPit.end(); ++it )
           {
-            posKill = pos;
-            pP2Pmsg = m_oCListP2PmsgPit.GetNext(pos);
+            P2Pmsg *pP2Pmsg = *it;
             if ( pP2Pmsg->iPitimeID != uPitimerID )
               continue;
-            m_oCListP2PmsgPit.RemoveAt ( posKill );
+            m_oP2PmsgPit.erase ( it );
             UnfilePITimer ( uPitimerID );
             return pP2Pmsg;            // Killed
           }
@@ -960,14 +945,20 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
     __int64
         PollTimer ( )
         {
-          if ( m_oCListP2PmsgPit.IsEmpty() )
+          if ( m_oP2PmsgPit.empty() )
             return 0xFFFFFFFF;
-          return m_oCListP2PmsgPit.GetHead()->iPitime - P2PtimerNowMs();
+          return m_oP2PmsgPit.front()->iPitime - P2PtimerNowMs();
         }
       P2Pmsg*
         GetTimer ( )
         {
-          P2Pmsg *pP2Pmsg = m_oCListP2PmsgPit.RemoveHead();
+          //  Only after PollTimer said due, so never on an empty queue (CList's
+          //  RemoveHead asserted on one; front() would be undefined)
+          ASSERT ( !m_oP2PmsgPit.empty() );
+          if ( m_oP2PmsgPit.empty() )
+            return 0;
+          P2Pmsg *pP2Pmsg = m_oP2PmsgPit.front();
+          m_oP2PmsgPit.pop_front();
           UnfilePITimer ( pP2Pmsg->iPitimeID );
           return pP2Pmsg;
         }
@@ -976,23 +967,27 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
     public:
       UINT
         GetCount ( )
-        { return (UINT)m_oCListP2Pmsg.GetCount(); };
+        { return (UINT)m_oP2PmsgQue.size(); };
       BOOL
         IsPitEmpty ( )
-        { return m_oCListP2PmsgPit.IsEmpty(); };
+        { return m_oP2PmsgPit.empty(); };
       BOOL
         IsQueEmpty ( )
-        { return m_oCListP2Pmsg.IsEmpty(); };
-      // Signal-queue accessors (TSan Risk #3): m_oCListP2PsigID is written by
+        { return m_oP2PmsgQue.empty(); };
+      // Signal-queue accessors (TSan Risk #3): m_oP2PsigQue is written by
       // SignalP2PmsgHub / SignalP2PmsgPump on ANY thread under m_oCSection, so the pump
       // thread's own reads/pops must take the same lock (they raced under TSan otherwise).
       UINT
         SigCount ( )
-        { P2PsafeCS oSafeCS = m_oCSection; return (UINT)m_oCListP2PsigID.GetCount(); }
+        { P2PsafeCS oSafeCS = m_oCSection; return (UINT)m_oP2PsigQue.size(); }
       P2PsigID
         SigPop ( )
         { P2PsafeCS oSafeCS = m_oCSection;
-          return m_oCListP2PsigID.GetCount() > 0 ? m_oCListP2PsigID.RemoveHead() : 0; }
+          if ( m_oP2PsigQue.empty() )
+            return 0;
+          P2PsigID nSigID = m_oP2PsigQue.front();
+          m_oP2PsigQue.pop_front();
+          return nSigID; }
 
     // Attributes
     public:
@@ -1042,9 +1037,13 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
       P2PmsgHubMgr    *m_pP2PmsgHubMgr;
 
       P2Pmsg          *m_pP2Pmsg;
-      CList<P2Pmsg*>   m_oCListP2Pmsg;
-      CList<P2Pmsg*>   m_oCListP2PmsgPit;
-      CList<P2PsigID>  m_oCListP2PsigID;
+      //  std containers since the MFC -> std substitution
+      //  (MFC_COLLECTIONS_PLAN.md, stage 6); all three under m_oCSection, as
+      //  before. The timer queue is a std::list: SetTimer inserts mid-queue
+      //  and KillTimer erases from it
+      std::deque<P2Pmsg*>  m_oP2PmsgQue;
+      std::list<P2Pmsg*>   m_oP2PmsgPit;
+      std::deque<P2PsigID> m_oP2PsigQue;
 };
 typedef P2PSafePtr<P2PmsgPump> SP2PmsgPump;
 
@@ -3587,7 +3586,7 @@ P2PdbgSnapshot ( std::vector<P2PdbgHubInfo>& vHubs )
       o.sName   = (LPCWSTR)p->m_csName;
       o.sFunc   = (LPCWSTR)p->m_strFunc;
       o.nDepth  = p->GetCount ( );
-      o.nTimers = (unsigned)p->m_oCListP2PmsgPit.GetCount ( );
+      o.nTimers = (unsigned)p->m_oP2PmsgPit.size ( );
       return o;
     };
 
@@ -3947,9 +3946,9 @@ SignalP2PmsgHub ( P2PmsgHubID nHubID, P2PsigID nSigID )
     // inside it, a use-after-free on teardown (ASan, Phase-5 stress). Keeping the global
     // held makes signal vs destroy mutually exclusive (if destroy wins, the Lookup above
     // fails); the pump's m_oCSection is taken as a NESTED lock, still guarding
-    // m_oCListP2PsigID against the pump thread's read.
+    // m_oP2PsigQue against the pump thread's read.
     P2PsafeCS oSafeCSPump = pP2PmsgPump -> m_oCSection;
-    pP2PmsgPump -> m_oCListP2PsigID.AddTail ( nSigID );
+    pP2PmsgPump -> m_oP2PsigQue.push_back ( nSigID );
 
     // Initiate
     pP2PmsgPump -> Wakeup ( nHubID );
@@ -4388,7 +4387,7 @@ TryInlineDispatchP2Pmsg ( P2PaddrSTR strP2Paddr, P2PeerMsg *pMsg, P2PumpID nPump
     // Guard 2 - ordering: only inline when nothing is queued ahead
     {
       P2PsafeCS oSafeCS = pP2PmsgPump -> m_oCSection;
-      if ( pP2PmsgPump -> m_oCListP2Pmsg.GetCount() != 0 )
+      if ( !pP2PmsgPump -> m_oP2PmsgQue.empty() )
         return false;
     }
 
@@ -4484,7 +4483,7 @@ SignalP2PmsgPump ( P2PumpID nPumpID, P2PsigID nSigID )
     // thread's SigCount()/SigPop() reads take it too (TSan Risk #3). Without this the pump
     // read raced this writer, which held only the global lock.
     P2PsafeCS oSafeCSPump = pP2PmsgPump -> m_oCSection;
-    pP2PmsgPump -> m_oCListP2PsigID.AddTail ( nSigID );
+    pP2PmsgPump -> m_oP2PsigQue.push_back ( nSigID );
 
     // Initiate
     pP2PmsgPump -> Wakeup ( nPumpID );
@@ -6155,7 +6154,7 @@ TOP:if ( pP2Pmsg == nullptr )
         dwTimeout = (DWORD)wNext;
 
       // Posted messages monitoring
-      if ( pP2PmsgPump->m_oCListP2Pmsg.GetCount() > 0 )
+      if ( !pP2PmsgPump->m_oP2PmsgQue.empty() )
         return P2PmsgPump_MSG;
     };
 
@@ -6360,7 +6359,7 @@ TOP:if ( pP2Pmsg == nullptr )
 
     // Step 2b - W1 (p2p_PumpPerf.md): batch-drain the remaining FIFO this visit.
     // NOTES: GetP2Pmsg() only ever returns application / CN_P2Peer* messages -
-    //        P2P_PITimer messages live exclusively in m_oCListP2PmsgPit and are
+    //        P2P_PITimer messages live exclusively in m_oP2PmsgPit and are
     //        fetched via GetTimer() at the TOP, never here - so every batched
     //        message dispatches through the Step-2 path and needs no Step-1
     //        timer handling.  Bounded by kMaxPumpBatch so a burst can neither
@@ -7161,7 +7160,7 @@ SetP2PmsgTimer ( P2PaddrSTR strP2Paddr, UINT nCode, P2Pmsg_t nMsg
     //        lock above, which finds the pump and keeps it alive: outer, then
     //        pump, the order PostP2Pmsg takes
     P2PsafeCS oSafePump = pP2PmsgPump -> m_oCSection;
-    if ( pP2PmsgPump->m_oCListP2PmsgPit.GetCount() > 1024 )
+    if ( pP2PmsgPump->m_oP2PmsgPit.size() > 1024 )
       EVERR->MODULE
            ->Message("P2Pmsg pump outstanding timer limit (%i) reached\n" 
                      "ADVICE\t: Refer StartupP2Pmsg() for further "
@@ -7208,7 +7207,7 @@ SetP2PmsgTimer ( DWORD nPumpID, P2Peerio *pPeerio
     //        lock above, which finds the pump and keeps it alive: outer, then
     //        pump, the order PostP2Pmsg takes
     P2PsafeCS oSafePump = pP2PmsgPump -> m_oCSection;
-    if ( pP2PmsgPump->m_oCListP2PmsgPit.GetCount() > 1024 )
+    if ( pP2PmsgPump->m_oP2PmsgPit.size() > 1024 )
       EVERR->MODULE
            ->Message("P2Pmsg pump outstanding timer limit (%i) reached\n" 
                      "ADVICE\t: Refer StartupP2Pmsg() for further "
@@ -7253,7 +7252,7 @@ SetP2PmsgTimer ( DWORD nPumpID, P2PeerCon *pCon
     //        lock above, which finds the pump and keeps it alive: outer, then
     //        pump, the order PostP2Pmsg takes
     P2PsafeCS oSafePump = pP2PmsgPump -> m_oCSection;
-    if ( pP2PmsgPump->m_oCListP2PmsgPit.GetCount() > 1024 )
+    if ( pP2PmsgPump->m_oP2PmsgPit.size() > 1024 )
       EVERR->MODULE
            ->Message("P2Pmsg pump outstanding timer limit (%i) reached\n" 
                      "ADVICE\t: Refer StartupP2Pmsg() for further "
@@ -7300,7 +7299,7 @@ SetP2PmsgTimer ( DWORD nPumpID, P2PeerTarget *pTarget
     //        lock above, which finds the pump and keeps it alive: outer, then
     //        pump, the order PostP2Pmsg takes
     P2PsafeCS oSafePump = pP2PmsgPump -> m_oCSection;
-    if ( pP2PmsgPump->m_oCListP2PmsgPit.GetCount() > 1024 )
+    if ( pP2PmsgPump->m_oP2PmsgPit.size() > 1024 )
       EVERR->MODULE
            ->Message("P2Pmsg pump outstanding timer limit (%i) reached\n" 
                      "ADVICE\t: Refer StartupP2Pmsg() for further "
