@@ -5,7 +5,7 @@ Raw output: `results/round1/` (both platforms), `results/round2/` (timer queue a
 `std::vector`, both platforms, Linux with the two new cases), `results/round3/` (Windows again,
 with the new cases), `results/round4/` (Msgcore heap registry pooled, both platforms) and `results/round5/`
 (Msgcore heap registry as an open-addressing set, both platforms) and `results/round6/` (hub connection
-lists pooled, on top of round 5, both platforms).
+lists pooled, on top of round 5, both platforms) and `results/round7/` (both fixes on `mfc-to-std`).
 
 ## Round 1 (2026-12-13)
 
@@ -477,3 +477,33 @@ Still open:
   `mfcstd_bench` runs (30 per side, alternating, cores 0-3, High priority, as `run_windows.ps1`) all
   exited 0, as did 80 `cons`-only runs earlier. Treated as a one-off loopback setup timeout; the pooled
   lists stay in the set.
+
+## Round 7: both fixes on `mfc-to-std` (2026-12-13)
+
+New side: Targetcore `mfc-to-std` `c30e4f9` (pooled hub connection lists, `bca6f7f`) with Msgcore `mfc-to-std`
+`31ed308` (open-addressing heap registry). The same code as round 6, from the branches it was adopted into.
+Windows `results-20261213-2337`, 100/100 runs exit 0. Linux `linux-r7-20261213-2348`, all runs complete,
+TSan on the new side 0 reports.
+
+| case | Windows | Linux |
+|---|---|---|
+| `sink_enum` / `sink_churn` | **-32 .. -64%** | **-28 .. -80%** |
+| `con_enum` K=16 / K=64 | **-9.8%** / -13.1% within | +2.7% / -9.1% within |
+| `con_sendq_get` | **-15 .. -17%** at N=1024 | **-42 .. -45%** |
+| `con_sendq_post` mixed N=64 | **+11.6% SLOWER** | +0.8% within |
+| `pump_post` N=64 / N=1024 | +9.2% / +3.5% within | +1.1% / +0.4% within |
+| `pump_cycle` | within | **-55 .. -60%** |
+| `pump_exists` T=4 | -7.6% within | within |
+| `hub_exists` T=1 | **-30.1%** | within |
+| `timer_kill` D=250 | **-14.2%** | within |
+| Msgcore `list_append` / `list_fill_drophead` | within; 512 -4.6 .. -4.7% | within (-1.7 .. -3.8%) |
+| Msgcore `attr_read` | **+1.7% SLOWER** | within |
+| `perf_fanout`, `msgstore_bench` | within | within |
+
+- Linux `list_*` within spread this round (-2 .. -4%), where rounds 5 and 6 had them separated at -11 .. -14%
+  with the same Msgcore code: VM run-to-run variance; no case is slower.
+- Windows `con_sendq_post` mixed N=64 across rounds: +3.2% within (3), +11.4% SLOWER (5), +9.8% within (6),
+  +11.6% SLOWER (7), with no change in that code since round 3. No longer treated as variance: MSVC
+  `std::deque` middle inserts. Remedy: Phase 5 step 2, a ring queue for the send queue and the pump message
+  queue (`mfc-to-std-ringque`), measured in round 8.
+- `attr_read` +1.6 .. +3.0% on Windows in every round, separated in most; small and stable.
