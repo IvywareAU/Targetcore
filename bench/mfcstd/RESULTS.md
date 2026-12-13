@@ -437,3 +437,41 @@ found; open.
 | change | Windows | Linux | proposal |
 |---|---|---|---|
 | Pooled hub connection lists | connection walks 11-13% faster, nothing slower in Targetcore | `con_enum` K=64 19% faster, nothing slower | adopt if the run-9 failure does not repeat; owner's decision |
+
+## Final figures: the best container for each place (round 6)
+
+Round 6 measured the whole best set together: Targetcore `mfc-to-std` with the pooled hub connection lists
+(`mfc-to-std-conpool` `0dbdf3d`), Msgcore `mfc-to-std-heapflat` (`31ed308`), against Targetcore 3.15.3 with
+Msgcore 4.0.1. Negative is faster than MFC; "same" means within spread. No Targetcore case and no Msgcore
+container case separated slower on either platform.
+
+**Targetcore**
+
+| container | MFC was | best replacement | Windows | Linux |
+|---|---|---|---|---|
+| pump timer queue | `CList` | `std::vector`, sorted last deadline first | same; `timer_set` D=250 **-7%** | same (-9 .. -24%) |
+| event sink list | `CList` | `std::vector` | **-32 .. -63%** | **-28 .. -80%** |
+| hub connection lists | `CList` | `std::pmr::list` on a per-hub pool | `con_enum` **-12 .. -13%**; `con_churn` same | `con_enum` K=64 **-19%**; `con_churn` same |
+| connection snapshot | `CList` | `std::vector` | same | same |
+| hub registry | `CMap` | `std::unordered_map` | T=4 **-17%**; T=1 same | same |
+| pump registry | `CMap` | `std::unordered_map` | same (-1 .. -8%) | same (+7 .. +8%) |
+| pump message queue | `CList` | `std::deque` | same; `pump_post` N=64 +17% median | `pump_cycle` N=1024 **-56%**; post same |
+| connection send queue | `CList` | `std::deque` | `con_sendq_get` mixed N=1024 **-17%**; rest same | `con_sendq_get` **-42 .. -45%** |
+| whole stack (`perf_fanout`) | | | same, within 1% | same |
+
+**Msgcore**
+
+| container | MFC was | best replacement | Windows | Linux |
+|---|---|---|---|---|
+| heap allocation registry | `CMap` | open-addressing set in one `std::vector` | `list_*` same; `list_fill_drophead` 512 **-4%** | `list_*` **-11 .. -14%** |
+| trigger registry | `CMap` of `CList` | `std::unordered_map` of `std::list` | same | same |
+| path splitter | `CList` | `std::vector` | same | `rootpath` **-3 .. -6%** |
+| received-message reads | (no registry) | | same | same |
+
+Still open:
+- Windows `pump_post` N=64: +17% median, within spread here but separated (+11%) in round 3. MSVC
+  `std::deque` allocates on every second push. Remedy if wanted: Phase 5 step 2 (`RingQue`).
+- `pump_exists` T=4: +17-21% in rounds 1-3, within spread in rounds 5-6. Unprofiled.
+- Msgcore `capi_mgr` create+destroy +3.5% on Windows in round 6 only, on a path neither fix touches.
+- The pooled connection lists stay in the set only if the round 6 Windows setup failure (16 of 17
+  connections up) does not repeat; a 60-run check (30 per side, full `mfcstd_bench`) is running.
