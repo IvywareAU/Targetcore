@@ -3,6 +3,20 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.15.3
+
+A patch release with one fix. The flat C API, every exported class layout and every wire format are
+unchanged. It needs Msgcore 3.7.1 or later.
+
+- **A more urgent message is sent first, not last.** A connection sends queued messages in priority
+  order, and a lower priority value is more urgent. A message more urgent than everything already
+  queued went to the back instead: a `P2PeerPriHigh` message posted while `P2PeerPriNormal` messages
+  were waiting left after all of them, and the queue stayed out of order for messages posted later.
+  It now goes ahead of the less urgent messages, after any already queued at its own priority. It
+  never goes ahead of a queued login or key-exchange message, so a connection still logs in before
+  it sends application traffic. `P2PeerMsgQue::Append` had the same fault when exactly one message
+  was queued.
+
 ## 3.15.2
 
 A patch release with one fix. The flat C API, every exported class layout and every wire format are

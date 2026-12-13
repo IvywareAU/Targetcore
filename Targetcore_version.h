@@ -58,6 +58,25 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.15.3.0, a PATCH on 3.15.2; runs on Msgcore 3.7.1 (gated on 4.0.0). No
+//  API, layout or wire change.
+//
+//  A MORE URGENT MESSAGE IS NO LONGER QUEUED LAST. P2PeerCon::PostP2PeerMsg
+//  keeps a connection's send queue in priority order, lower value first
+//  (P2PeerPriHigh 2 ahead of P2PeerPriNormal 7). Its "first entry" fast path
+//  APPENDED a message more urgent than the head, so a High message posted
+//  behind Normal ones left last, and the queue stayed unsorted after it. Now
+//  only an empty queue, or a message not more urgent than the tail, appends;
+//  the rest is inserted after the last entry not less urgent (posting order
+//  kept within a priority), never ahead of a queued handshake message, which
+//  keeps PostHandshakeP2PeerMsg's login-first contract. P2PeerMsgQue::Append
+//  sorted only from the second queued message; now from the first. Gates,
+//  Windows Debug x64: exports 1119, MscsUnitTests 219/1290, transport meshes
+//  and p2p_acceptcap, and a priority test through the DLL (all six cases
+//  fail on 3.15.2; pass here).
+//
+//  BELOW IS THE 3.15.2 RATIONALE.
+//
 //  3.15.2.0, a PATCH on 3.15.1; runs on Msgcore 3.7.1 (gated on 4.0.0). No
 //  API, layout or wire change.
 //
@@ -944,23 +963,23 @@
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
 #define TARGETCORE_VERSION_MINOR  15
-#define TARGETCORE_VERSION_PATCH  2
+#define TARGETCORE_VERSION_PATCH  3
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,15,2,0
+#define TARGETCORE_VERSION_COMMAS 3,15,3,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.15.2.0"
+#define TARGETCORE_VERSION_STRING "3.15.3.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x030F0200 is 3.15.2.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x030F0300 is 3.15.3.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x030F0200
+#define TARGETCORE_VERSION_HEX    0x030F0300
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -976,7 +995,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.15.2.0"
+#define TARGETCORE_VERSION_STRINGW L"3.15.3.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.
