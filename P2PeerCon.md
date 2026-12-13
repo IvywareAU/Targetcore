@@ -93,23 +93,28 @@ P2PconID P2PeerConPlc::GetP2PconID ( ) const
 
 ### How the ID is assigned
 
-The value is **not** a counter — it is the MFC `CList` `POSITION` at which the hub
-stores the connection. When a hub registers a connection (`P2Pwin32.cpp`,
-`PostP2PmsgCon` / `PostP2PexpCon`):
+The value is a process-wide counter, handed out when a hub registers a connection
+(`P2Pwin32.cpp`, `PostP2PmsgCon` / `PostP2PexpCon`):
 
 ```cpp
-m_oCListP2PmsgCon.AddTail ( pCon );
-pCon -> m_nP2PconID = (P2PconID)m_oCListP2PmsgCon.GetTailPosition();
+m_oListP2PmsgCon.push_back ( pCon );
+pCon -> m_nP2PconID = NewP2PconID ( );
 ```
 
-So the ID is the stable, unique-per-hub node cookie into the connection list for as
-long as the connection stays a member. When the hub drops it
-(`DropP2PmsgCon` / `DropP2PexpCon`), the ID is reset to `0`.
+`NewP2PconID()` increments an atomic counter and never returns `0`. So the ID is unique
+for the life of the process, across all hubs, and is never reused. When the hub drops
+the connection (`DropP2PmsgCon` / `DropP2PexpCon`), the ID is reset to `0`; a
+connection posted again gets a new ID.
+
+Before the MFC → std substitution (`MFC_COLLECTIONS_PLAN.md`, stage 7) the ID was the
+MFC `CList` `POSITION` of the connection's node in the hub's list. A node address could
+be reused by a later connection after a drop, and on x64 it did not fit the `int` the
+explorer reads it back as (`c_int()`).
 
 ### Lifecycle role
 
 - **ctor** (`P2PeerCon.cpp:5161`): `m_nP2PconID = 0;` — unregistered.
-- **register / drop**: set to the list `POSITION` on `PostP2P*Con`, back to `0` on
+- **register / drop**: set to a new counter value on `PostP2P*Con`, back to `0` on
   `DropP2P*Con` (`P2Pwin32.cpp`).
 - **`Release()`** (`P2PeerConPlc::Release`, `P2PeerCon.cpp:5178`):
 
