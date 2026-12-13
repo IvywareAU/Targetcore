@@ -31,6 +31,7 @@
 #include <unordered_map>
 #include <vector>
 #include <list>
+#include <memory_resource>             // hub connection-list node pool
 #include <deque>
 #include <atomic>
 #include <algorithm>
@@ -1691,9 +1692,22 @@ class P2PmsgHubMgr
       //  stage 7): insertion order, as before (EnumP2PmsgCon documents it),
       //  and a walk may drop the connection in hand - every walk takes the
       //  element and advances BEFORE its body, as CList's GetNext did
-      std::list<P2PmsgPump*> m_oListP2PmsgPump;
-      std::list<P2PeerCon*>  m_oListP2PmsgCon;
-      std::list<P2PeerCon*>  m_oListP2PexpCon;
+      //  The two connection lists take their nodes from m_oConPool, not from
+      //  operator new each time (MFC_COLLECTIONS_PLAN.md, Phase 5, row 1):
+      //  freed nodes are reused and neighbours stay close, as CList's CPlex
+      //  blocks did. Every list contract above is unchanged.
+      //  NOTES: unsynchronized_pool_resource is not thread-safe and need not
+      //         be: every push_back and erase on these lists runs under
+      //         s_oCSectionP2PmsgHub (PostP2PmsgCon, DropP2PmsgCon,
+      //         CloseP2PmsgHub, CloseP2Pexpump).
+      //       : m_oConPool is declared before the lists, so it is built first
+      //         and destroyed last, after the lists have returned their nodes.
+      //       : The pool keeps memory up to the hub's peak connection count
+      //         until the hub is destroyed.
+      std::pmr::unsynchronized_pool_resource m_oConPool;
+      std::list<P2PmsgPump*>     m_oListP2PmsgPump;
+      std::pmr::list<P2PeerCon*> m_oListP2PmsgCon { &m_oConPool };
+      std::pmr::list<P2PeerCon*> m_oListP2PexpCon { &m_oConPool };
       //  route-child-index (p2p_performance F-P4-10): which connections
       //  RouteP2PeerMsg's pick has to ASK. m_oListP2PmsgCon stays the truth
       //  and the predicate is unchanged
