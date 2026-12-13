@@ -30,14 +30,19 @@
 # DO NOT RUN THIS WHILE ANYTHING ELSE LOADS THE MACHINE (a busy VM included):
 # the numbers would measure the neighbour.
 #
-#   .\run_windows.ps1 [-Runs 10] [-Out <dir>] [-Affinity 0xF] [-Quick] [-SkipBuild]
+#   .\run_windows.ps1 [-Runs 10] [-Out <dir>] [-Affinity 0xF] [-Quick] [-SkipBuild] [-BuildOnly]
 #
-# Build trees: detached git worktrees inside MSCS\ (so MSCS\Directory.Build.props
-# applies, as for every MSCS build): Targetcore-p4old, Targetcore-p4new,
-# Msgcore-p4old, Msgcore-p4new. Targetcore's ..\Msgcore headers are the MSCS\Msgcore
-# checkout's, whichever branch it is on; the script reports any header that
-# differs from either Msgcore ref. All outputs go under -Work; MSCS\lib and
-# MSCS\bin are never written.
+# -BuildOnly stops after the libraries and benches are built: safe on a busy
+# machine, and it leaves the runs for an idle one (-SkipBuild then).
+#
+# Build trees: detached git worktrees, one sibling pair per side, inside MSCS\ (so
+# MSCS\Directory.Build.props applies, as for every MSCS build):
+#   MSCS\_p4\old\Msgcore  MSCS\_p4\old\Targetcore
+#   MSCS\_p4\new\Msgcore  MSCS\_p4\new\Targetcore
+# Targetcore reaches Msgcore as ..\Msgcore (its include path and stdafx.h), so each
+# side's Targetcore compiles against that side's own Msgcore headers - never the
+# shared MSCS\Msgcore checkout, whatever branch or uncommitted work it holds.
+# All outputs go under -Work; MSCS\lib and MSCS\bin are never written.
 param(
     [int]    $Runs              = 10,
     [string] $Work              = "C:\_Dev\_ClaudeCode\_mfcstd-verify\phase4",
@@ -49,7 +54,8 @@ param(
     [string] $Affinity          = "0xF",
     [string] $OpenSslRoot       = "C:\_Dev\_ClaudeCode\MSCS\Targetcore-timerfix\vcpkg_installed\x64-windows-static-md\",
     [switch] $Quick,
-    [switch] $SkipBuild
+    [switch] $SkipBuild,
+    [switch] $BuildOnly
 )
 $ErrorActionPreference = "Stop"
 $M   = "C:\_Dev\_ClaudeCode\MSCS"
@@ -70,16 +76,13 @@ function Use-Worktree($repo, $dir, $ref) {
 Step "sources"
 git -C "$M\Targetcore" fetch -q origin
 $sha = [ordered]@{}
-$sha.tc_old = Use-Worktree "$M\Targetcore" "$M\Targetcore-p4old" $OldTargetcoreRef
-$sha.tc_new = Use-Worktree "$M\Targetcore" "$M\Targetcore-p4new" $NewTargetcoreRef
-$sha.mc_old = Use-Worktree "$M\Msgcore"    "$M\Msgcore-p4old"    $OldMsgcoreRef
-$sha.mc_new = Use-Worktree "$M\Msgcore"    "$M\Msgcore-p4new"    $NewMsgcoreRef
+$P4 = "$M\_p4"                                     # per-side sibling pairs (see header)
+New-Item -ItemType Directory -Force "$P4\old", "$P4\new" | Out-Null
+$sha.tc_old = Use-Worktree "$M\Targetcore" "$P4\old\Targetcore" $OldTargetcoreRef
+$sha.tc_new = Use-Worktree "$M\Targetcore" "$P4\new\Targetcore" $NewTargetcoreRef
+$sha.mc_old = Use-Worktree "$M\Msgcore"    "$P4\old\Msgcore"    $OldMsgcoreRef
+$sha.mc_new = Use-Worktree "$M\Msgcore"    "$P4\new\Msgcore"    $NewMsgcoreRef
 $sha.unittests = (git -C "$M\MscsUnitTests" rev-parse --short HEAD).Trim()
-$sha.msgcore_headers_checkout = (git -C "$M\Msgcore" rev-parse --short HEAD).Trim()
-foreach ($r in @($OldMsgcoreRef, $NewMsgcoreRef)) {
-    $d = git -C "$M\Msgcore" diff --stat $r -- "*.h" "*.hpp"
-    if ($d) { Write-Host "NOTE: MSCS\Msgcore headers differ from $r (Targetcore compiles against MSCS\Msgcore):"; $d | Select-Object -Last 3 | ForEach-Object { "   $_" } }
-}
 $sha | ConvertTo-Json | Set-Content "$Out\sides.json"
 $sha.GetEnumerator() | ForEach-Object { "   {0,-26} {1}" -f $_.Key, $_.Value }
 
@@ -89,10 +92,10 @@ function Build-Side($side) {
     $o = "$Work\$side"
     New-Item -ItemType Directory -Force "$o\lib" | Out-Null
     $env:WDMSCS_VSUTILS = $null
-    & $MSB "$M\Msgcore-p4$side\Msgcore(2026).vcxproj" /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 `
+    & $MSB "$P4\$side\Msgcore\Msgcore(2026).vcxproj" /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 `
         /p:OutDir="$o\bin\" /p:IntDir="$o\obj\msgcore\" /p:WDMSCS_LIB="$o\lib" > "$o\build_msgcore.log" 2>&1
     if ($LASTEXITCODE) { Fail "Msgcore $side (see $o\build_msgcore.log)" }
-    & $MSB "$M\Targetcore-p4$side\Targetcore(2026).vcxproj" /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 `
+    & $MSB "$P4\$side\Targetcore\Targetcore(2026).vcxproj" /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 `
         /p:TargetcoreOpenSslRoot="$OpenSslRoot" /p:OutDir="$o\bin\" /p:IntDir="$o\obj\targetcore\" /p:WDMSCS_LIB="$o\lib" > "$o\build_targetcore.log" 2>&1
     if ($LASTEXITCODE) { Fail "Targetcore $side (see $o\build_targetcore.log)" }
 }
@@ -115,7 +118,12 @@ if (-not $SkipBuild) {
     Step "benches (built per side, against that side)"
     if (Test-Path $U) { Remove-Item -Recurse -Force $U }
     New-Item -ItemType Directory -Force $U | Out-Null
-    git -C "$M\MscsUnitTests" archive HEAD | tar -x -C $U
+    #  To a file, then Windows' own tar: a PowerShell pipe is text, and it
+    #  corrupted the archive on its way to tar
+    git -C "$M\MscsUnitTests" archive -o "$Work\unittests.tar" HEAD
+    if ($LASTEXITCODE) { Fail "git archive MscsUnitTests" }
+    & "$env:SystemRoot\System32\tar.exe" -xf "$Work\unittests.tar" -C $U
+    if ($LASTEXITCODE) { Fail "extract MscsUnitTests" }
     Copy-Item "$Here\mfcstd_bench.cpp" "$U\perf\"
     foreach ($side in "old", "new") {
         $B = "$Work\$side\bench"
@@ -125,7 +133,7 @@ if (-not $SkipBuild) {
 @cd /d "$U\perf"
 @for %%B in (mfcstd_bench perf_fanout msgcore_bench msgstore_bench) do @(
   cl /nologo /EHsc /MD /O2 /Zi /DNDEBUG /std:c++17 /DWIN32 /D_WINDOWS /D_CONSOLE /D_UNICODE /DUNICODE /D_AFXDLL ^
-     /I"$U" /I"$U\perf" /I"$M\Msgcore-p4$side" /I"$M\MsgcoreMFC" /I"$M\Targetcore-p4$side" /Fo"$B\%%B.obj" /Fd"$B\%%B.pdb" "$U\perf\%%B.cpp" ^
+     /I"$U" /I"$U\perf" /I"$P4\$side\Msgcore" /I"$M\MsgcoreMFC" /I"$P4\$side\Targetcore" /Fo"$B\%%B.obj" /Fd"$B\%%B.pdb" "$U\perf\%%B.cpp" ^
      /link /DEBUG /LIBPATH:"$Work\$side\lib" Msgcore.lib Targetcore.lib ws2_32.lib MsWsock.lib Propsys.lib comsuppw.lib /OUT:"$B\%%B.exe" > "$B\build_%%B.log" 2>&1
   @if errorlevel 1 (echo BENCH BUILD FAILED: $side %%B & exit /b 1)
 )
@@ -135,6 +143,8 @@ if (-not $SkipBuild) {
         if ($LASTEXITCODE) { Fail "bench build, $side (see $B\build_*.log)" }
     }
 }
+
+if ($BuildOnly) { Write-Host "built: $Work (runs skipped, -BuildOnly)"; exit 0 }
 
 # ---------------------------------------------------------------- runs
 #  bench, arguments, label. perf_fanout and the Msgcore benches are the

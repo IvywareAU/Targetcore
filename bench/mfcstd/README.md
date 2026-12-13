@@ -11,7 +11,7 @@ measure the neighbour.
 
 | Side | Msgcore | Targetcore | Containers |
 |---|---|---|---|
-| old | `master` | `origin/master` (3.15.1: the timer fix is on both sides) | MFC on Windows, the shim (`mfcshim.h`) on Linux |
+| old | `master` | `origin/master` (3.15.2 or later: the timer fixes, and from 3.15.3 the send-queue fix, are on both sides) | MFC on Windows, the shim (`mfcshim.h`) on Linux |
 | new | `mfc-to-std` | `mfc-to-std` | `std::list`, `std::deque`, `std::vector`, `std::unordered_map` |
 
 All refs are parameters of the drivers.
@@ -62,5 +62,5 @@ libraries: Phase 3 changed exported class layouts (Targetcore) and one exported 
 - Timer IDs: a pump's 257th timer onward cannot be killed or cancelled (pre-existing, recorded in
   the plan), so the timer case uses a fresh hub per repetition and at most 250 timers.
 - `mfcstd_bench` counts allocations only inside the bench exe on Windows (`perf_common.h`).
-- On Windows, Targetcore compiles against the `MSCS\Msgcore` checkout's headers for both sides; the
-  driver reports any header that differs from either Msgcore ref.
+- On Windows each side is a sibling pair of worktrees, `MSCS\_p4\<side>\Msgcore` and
+  `MSCS\_p4\<side>\Targetcore`, so each side's Targetcore compiles against its own Msgcore headers.
