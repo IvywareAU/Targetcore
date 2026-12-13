@@ -85,34 +85,16 @@ COleDateTime m_dtStartup;
 //         to FreedomVMS applications and DLL's
 // 
 CMutex g_hVMSeventsMutex;
-typedef struct
-{
-    UINT           nSinkID;            // Sink identification code
-    HWND           hWnd;               // Registered window, or
-    DWORD          nThreadID;          //            thread, or
-    //P2PumpID       nPumpID;            //            P2Pump, or
-    //P2PeventCBFnc  pP2PeventCBFnc;     //            callback
-
-    DWORD_PTR     dwCBKey;             // Call back key
-    DWORD         dwNotifications;     // Registered Notifications.
-	  CString       strThreadTag;
-	  CString       strThreadDesc;
-	  CTime         dtStartup;
-} VMSevent;
-static CMap<DWORD, DWORD, VMSevent*, VMSevent*&> s_ThreadID_VMSevents;
+//  NOTES: The per-thread VMSevent map (CMap<DWORD,…,VMSevent*>) and the
+//         VMSenque queue (CList<VMSenque*>) that stood here, with the two
+//         structs only they used, were never read or written: removed in
+//         the MFC -> std substitution (MFC_COLLECTIONS_PLAN.md, stage 1)
+//         rather than converted.
 static CRITICAL_SECTION                          s_oCSectionP2Pevent;
 static BOOL           s_bStartupVMSevents  = FALSE;
 static BOOL           s_bShutdownVMSevents = FALSE;
 static BOOL           g_bTranscodeServerCheck = FALSE;
 
-typedef struct
-{   // Enque'd messages
-    DWORD          nThreadID;          //            thread, or
-	  COleDateTime   dtVMSevent;
-	  char           cDebuglogType;
-	  CString        strMessage;
-} VMSenque;
-static CList<VMSenque*> s_CListVMSenque;
 int	  _TranscodeServerCheck ( );
 
 //
