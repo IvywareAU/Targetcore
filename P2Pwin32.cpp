@@ -1216,7 +1216,59 @@ static bool             s_bStartupP2PmsgSink   = false;
 //  A hub's OWN m_oCSection is a third lock and sits under both - several of the
 //  sites above swap the hub registry out for it once the hub is in hand.
 //
-static CMap<DWORD,DWORD,P2PmsgHubMgr*,P2PmsgHubMgr*> s_ThreadID_P2PmsgHub;
+//  Thread ID -> hub registry
+//  NOTES: Behind CMap's calls since the MFC -> std substitution
+//         (MFC_COLLECTIONS_PLAN.md, stage 5), so the forty-odd call sites read
+//         as before. Lookup keeps CMap's contract: a miss returns FALSE and
+//         leaves the out-parameter alone.
+//       : ITERATION IS IN INSERTION ORDER (a std::list of entries, indexed by
+//         a std::unordered_map of list iterators). WalkP2PmsgHubAddr returns
+//         the FIRST hub carrying an address, so the order picks the winner
+//         when two hubs share one. MFC walked in hash-bucket order, the Linux
+//         shim (mfcshim.h) in insertion order; this is now the same order on
+//         both. SetAt on a key already present replaces the value in place,
+//         as both of those did.
+//       : A range-for over it must not add or remove entries in its body.
+//         Neither walk does; both run under s_oCSectionP2PmsgHub.
+class P2PmsgHubRegistry
+{
+  public:
+    BOOL
+      Lookup ( DWORD nKey, P2PmsgHubMgr*& rpHub ) const
+      { const auto it = m_oIndex.find ( nKey );
+        if ( it == m_oIndex.end ( ) )
+          return FALSE;
+        rpHub = it->second->second;
+        return TRUE; }
+    void
+      SetAt ( DWORD nKey, P2PmsgHubMgr *pHub )
+      { const auto it = m_oIndex.find ( nKey );
+        if ( it != m_oIndex.end ( ) )
+          { it->second->second = pHub; return; }
+        m_oList.emplace_back ( nKey, pHub );
+        m_oIndex.emplace ( nKey, std::prev ( m_oList.end ( ) ) ); }
+    BOOL
+      RemoveKey ( DWORD nKey )
+      { const auto it = m_oIndex.find ( nKey );
+        if ( it == m_oIndex.end ( ) )
+          return FALSE;
+        m_oList.erase  ( it->second );
+        m_oIndex.erase ( it );
+        return TRUE; }
+    INT_PTR
+      GetCount ( ) const
+      { return (INT_PTR)m_oList.size ( ); }
+  private:
+    typedef std::list<std::pair<DWORD, P2PmsgHubMgr*> >    EntryList;
+  public:
+    //  Entries in insertion order: first is the thread ID, second the hub
+    EntryList::const_iterator begin ( ) const { return m_oList.begin ( ); }
+    EntryList::const_iterator end   ( ) const { return m_oList.end   ( ); }
+  private:
+    EntryList                                              m_oList;
+    std::unordered_map<DWORD, EntryList::iterator>         m_oIndex;
+};
+static P2PmsgHubRegistry                             s_ThreadID_P2PmsgHub;
 static CRITICAL_SECTION                              s_oCSectionP2PmsgHub;
 //  Hub address -> the registry entries carrying it (p2p_performance F-P4-11)
 //  NOTES: Under s_oCSectionP2PmsgHub, like the registry it mirrors.  Holds every
@@ -3026,12 +3078,9 @@ PrintCheckMarker ( const wchar_t *pszMarker, P2PaddrSTR str1, P2PaddrSTR str2 )
 static P2PmsgHubMgr*
 WalkP2PmsgHubAddr ( P2PaddrSTR strP2Paddr )
 {
-    POSITION pos = s_ThreadID_P2PmsgHub.GetStartPosition ( );
-    while ( pos )
+    for ( const auto& e : s_ThreadID_P2PmsgHub )
     {
-      P2PmsgHubMgr *pHubMgr = 0;
-      DWORD         nMapID  = 0;
-      s_ThreadID_P2PmsgHub.GetNextAssoc ( pos, nMapID, pHubMgr );
+      P2PmsgHubMgr *pHubMgr = e.second;
       if ( !pHubMgr || pHubMgr->m_oP2Paddr.IsNull ( ) )
         continue;
       if ( pHubMgr->m_oP2Paddr == strP2Paddr )
@@ -3542,12 +3591,9 @@ P2PdbgSnapshot ( std::vector<P2PdbgHubInfo>& vHubs )
       return o;
     };
 
-    POSITION pos = s_ThreadID_P2PmsgHub.GetStartPosition ( );
-    while ( pos )
+    for ( const auto& e : s_ThreadID_P2PmsgHub )
     {
-      DWORD         nHubID = 0;
-      P2PmsgHubMgr *pHub   = 0;
-      s_ThreadID_P2PmsgHub.GetNextAssoc ( pos, nHubID, pHub );
+      P2PmsgHubMgr *pHub = e.second;
       if ( !pHub )
         continue;
 
