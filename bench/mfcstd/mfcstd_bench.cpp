@@ -48,6 +48,18 @@
 //    cons          A server hub with K accepted loopback TCP connections (K =
 //                  16, 64): a full EnumP2PmsgCon walk (con_enum) and a
 //                  RetainP2PmsgCons snapshot + release (con_retain). Stage 7.
+//    pumpq         A hub on this thread whose pump never runs, so nothing
+//                  drains it: post N messages to it (pump_post, avg per
+//                  PostP2Pmsg), then cycle the queue with FlushP2Pmsg, which
+//                  takes every message off the head and puts it back on the
+//                  tail because none has a connection (pump_cycle, avg per
+//                  message). Stage 6: the pump's message queue (std::deque).
+//    sendq         One connection that is never opened (P2PeerConDmx, as
+//                  prioqtest uses): post N messages with PostP2PeerMsg, all at
+//                  P2PeerPriNormal (the append fast path) or at random
+//                  priorities (the sorted insert), then take them off with
+//                  GetP2PeerMsg (con_sendq_post / con_sendq_get, avg per
+//                  message). Phase 3: P2PeerCon's send queue (std::deque).
 //    churn         Connect, log in and close one client hub against the server,
 //                  serially (con_churn): PostP2PmsgCon / DropP2PmsgCon and the
 //                  connection -> hub registries (stages 4, 7), inside a cost
@@ -69,6 +81,8 @@
 #include "P2Pwin32.h"
 #include "P2PeerHub.h"
 #include "P2PeerConWsa.h"
+#include "P2PeerConDmx.h"
+#include "P2PeerMsg.h"
 #include "Msgexception.h"
 #include "perf_common.h"
 
@@ -226,6 +240,96 @@ static void CaseSinks ( )
       for ( P2PeventSinkID id : vOpen )
         CloseP2PeventSink ( id );
     }
+}
+
+// ===========================================================================
+//  pumpq
+static void CasePumpQueue ( )
+{
+    const long kN[] = { 64, 1024 };
+    for ( long N : kN )
+    {
+      if ( g_quick && N > 64 ) continue;
+      const long cycles = 20;
+      std::vector<double> vPost, vCycle;
+      for ( long rep = 0; rep < g_reps; ++rep )
+      {
+        std::thread t ( [&] ( )
+        {
+          BenchHub oHub ( L"Bench.PumpQ" );
+          try { CreateP2PmsgHub ( L"Bench.PumpQ", &oHub, 4, 0 ); }
+          catch ( P2Pevent * ) { BENCH_CHECK ( !"CreateP2PmsgHub" ); return; }
+          const P2PumpID nPump = (P2PumpID)GetCurrentThreadId ( );
+          std::vector<P2PeerMsg*> vMsg;                 // a posted message is posted once
+          vMsg.reserve ( (size_t)N );
+          for ( long i = 0; i < N; ++i )
+            vMsg.push_back ( new P2PeerMsg ( L"Bench.PumpQ" ) );
+          perf::clk::time_point t0 = perf::clk::now ( );
+          for ( P2PeerMsg *p : vMsg )
+            PostP2Pmsg ( p, nPump, false );
+          vPost.push_back ( perf::NsSince ( t0 ) / N );
+          BENCH_CHECK ( GetP2PmsgCount ( nPump ) == (UINT)N );
+          t0 = perf::clk::now ( );
+          for ( long c = 0; c < cycles; ++c )
+            FlushP2Pmsg ( nPump );                      // N x (head off, tail on)
+          vCycle.push_back ( perf::NsSince ( t0 ) / ( (double)cycles * N ) );
+          BENCH_CHECK ( GetP2PmsgCount ( nPump ) == (UINT)N );
+          try { CloseP2PmsgHub ( ); } catch ( P2Pevent * ) { }   // releases the queued messages
+        } );
+        t.join ( );
+      }
+      Emit ( "pump_post",  P ( "N", N ), vPost,  "avg per PostP2Pmsg into an undrained pump" );
+      Emit ( "pump_cycle", P ( "N", N ), vCycle, "avg per message, FlushP2Pmsg head-off tail-on" );
+    }
+}
+
+// ===========================================================================
+//  sendq
+static void CaseSendQueue ( )
+{
+    struct Mix { const char *name; bool bRandom; };
+    const Mix kMix[] = { { "normal", false }, { "mixed", true } };
+    const long kN[] = { 64, 1024 };
+    P2PeerConDmx *pCon = new P2PeerConDmx ( );          // never opened: nothing sends
+    for ( const Mix &mix : kMix )
+      for ( long N : kN )
+      {
+        if ( g_quick && N > 64 ) continue;
+        std::mt19937 g ( 4242 + (unsigned)N );
+        std::uniform_int_distribution<int> dPri ( P2PeerPriFlush, P2PeerPriLow );
+        std::vector<P2PeerMsg*> vMsg, vOut;
+        vMsg.reserve ( (size_t)N ); vOut.reserve ( (size_t)N );
+        for ( long i = 0; i < N; ++i )
+        {
+          vMsg.push_back ( new P2PeerMsg ( L"Bench.SendQ" ) );
+          vMsg.back ( )->SetPriority ( (UCHAR)( mix.bRandom ? dPri ( g ) : P2PeerPriNormal ) );
+        }
+        std::vector<double> vPost, vGet;
+        for ( long rep = 0; rep < g_reps; ++rep )
+        {
+          perf::clk::time_point t0 = perf::clk::now ( );
+          for ( P2PeerMsg *p : vMsg )
+            pCon->PostP2PeerMsg ( p );
+          vPost.push_back ( perf::NsSince ( t0 ) / N );
+          vOut.clear ( );
+          t0 = perf::clk::now ( );
+          for ( long i = 0; i < N; ++i )
+            vOut.push_back ( pCon->GetP2PeerMsg ( ) );
+          vGet.push_back ( perf::NsSince ( t0 ) / N );
+          //  Every message came back, most urgent first, equal priorities in
+          //  posting order
+          bool bSorted = pCon->GetP2PeerMsg ( ) == nullptr;
+          for ( long i = 0; i < N; ++i )
+            bSorted = bSorted && vOut[(size_t)i] &&
+                      ( i == 0 || vOut[(size_t)i - 1]->Priority ( ) <= vOut[(size_t)i]->Priority ( ) );
+          BENCH_CHECK ( bSorted );
+        }
+        for ( P2PeerMsg *p : vMsg ) delete p;
+        const std::string param = std::string ( "mix=" ) + mix.name + "," + P ( "N", N );
+        Emit ( "con_sendq_post", param, vPost, "avg per PostP2PeerMsg (normal: append; mixed: sorted insert)" );
+        Emit ( "con_sendq_get",  param, vGet,  "avg per GetP2PeerMsg" );
+      }
+    delete pCon;
 }
 
 // ===========================================================================
@@ -449,6 +553,8 @@ static int RealMain ( int argc, char **argv )
 
     if ( Wanted ( argc, argv, "timers" ) )  CaseTimers  ( );
     if ( Wanted ( argc, argv, "sinks" ) )   CaseSinks   ( );
+    if ( Wanted ( argc, argv, "pumpq" ) )   CasePumpQueue ( );
+    if ( Wanted ( argc, argv, "sendq" ) )   CaseSendQueue ( );
     if ( Wanted ( argc, argv, "lookups" ) ) CaseLookups ( );
     if ( Wanted ( argc, argv, "cons" ) || Wanted ( argc, argv, "churn" ) )
     {
