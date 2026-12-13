@@ -30,6 +30,7 @@
 #include <chrono>
 #include <unordered_map>
 #include <vector>
+#include <list>
 #include <string>
 #include <string_view>
 #include <mutex>
@@ -7759,7 +7760,12 @@ RepumpP2Pmsg ( P2PeerMsg *pMsg )
 ///////////////////////////////////////////////////////////////////////
 //  P2Pevent framework
 
-static CMap<DWORD, DWORD, P2Pevent*, P2Pevent*&> s_ThreadID_P2Pevent;
+//  NOTES: The per-thread "last P2Pevent" map (s_ThreadID_P2Pevent, a CMap)
+//         is gone. Its only writers -- SetP2Pevent and IsolateP2Pevent below,
+//         and its only reader GetP2Pevent -- are commented out, so it was
+//         always empty and CleanupP2Pevent walked nothing. Removed in the
+//         MFC -> std substitution (MFC_COLLECTIONS_PLAN.md, stage 2); the
+//         commented functions would need a map again if ever revived.
 static CRITICAL_SECTION                          s_oCSectionP2Pevent;
 static bool           s_bStartupP2Pevent   = false;
 static P2PeventSinkID s_nP2PeventSinkID    = 1;
@@ -7778,19 +7784,30 @@ typedef struct
     DWORD_PTR     dwCBKey;             // Call back key
     DWORD         dwNotifications;     // Registered Notifications.
 } P2PeventSink;
-           CList<P2PeventSink*> s_oCListP2PeventSink;
-#ifdef _WIN32
-extern "C" CList<P2PeventSink*> s_oCListP2PeventSink;
-#endif
+//  The registered sinks, in registration order (EnumP2PeventSink's order).
+//  NOTES: A std::list, as the CList was, because PerformP2PeventNotn calls a
+//         sink's callback synchronously in mid-walk, and that callback may
+//         create or close sinks. The walk takes the element and steps past it
+//         BEFORE using it -- what MFC's GetNext did -- and a list keeps every
+//         iterator but an erased node's valid, so the walk survives anything
+//         MFC's did.
+//       : LATENT, AND NOT NEW: a callback that closes ITS OWN sink is unsafe
+//         in both builds, because PerformP2PeventNotn reads that sink's
+//         pTarget after the callback returns -- a use after free (in Debug,
+//         the freed fill reads as a target, and the pump lookup throws).
+//         Closing the NEXT sink was undefined under MFC too. Nothing in the
+//         tree calls PerformP2PeventNotn today (refer its capacity note).
+//       : No longer extern "C". That declaration was a leftover: nothing in
+//         MSCS names the symbol, and the DLL never exported it.
+static std::list<P2PeventSink*> s_oListP2PeventSink;
 
 void
 CalcP2PeventRegMask ( )
 {
     // Loop for all sinks
-    DWORD    dwMask = 0;
-    POSITION   pos  = s_oCListP2PeventSink.GetHeadPosition();
-    while ( pos )
-      dwMask |= s_oCListP2PeventSink.GetNext(pos)->dwNotifications;
+    DWORD dwMask = 0;
+    for ( const P2PeventSink *pSink : s_oListP2PeventSink )
+      dwMask |= pSink->dwNotifications;
     s_dwP2PeventRegMask = dwMask;
 }
 
@@ -7827,21 +7844,12 @@ CleanupP2Pevent ( )
     s_bStartupP2Pevent = false;
     s_nP2PeventSinkID  = 1;
 
-    // Recover all P2Pevent resources
-    POSITION pos = s_ThreadID_P2Pevent.GetStartPosition();
-    while ( pos )
-    {
-      P2Pevent *pEvent    = 0;
-      DWORD     nThreadId = 0;
-      s_ThreadID_P2Pevent.GetNextAssoc ( pos, nThreadId, pEvent );
-      delete    pEvent;
-                pEvent = 0;
-      s_ThreadID_P2Pevent.SetAt ( nThreadId, pEvent );
-    }
-
     // Recover all P2PeventSink's
-    while ( s_oCListP2PeventSink.GetCount() )
-      delete s_oCListP2PeventSink.RemoveHead();
+    while ( !s_oListP2PeventSink.empty() )
+    {
+      delete s_oListP2PeventSink.front();
+      s_oListP2PeventSink.pop_front();
+    }
     s_dwP2PeventRegMask = 0;
     //P2PeventSinkModal   = 0;
 }
@@ -7912,14 +7920,12 @@ CloseP2PeventSink ( P2PeventSinkID nSinkID )
     // Locate and drop nominated P2PeventSink
     // NOTES: Destruction will recursively call this object
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    POSITION   pos = s_oCListP2PeventSink.GetHeadPosition();
-    while ( pos )
+    for ( auto it = s_oListP2PeventSink.begin(); it != s_oListP2PeventSink.end(); )
     {
-      POSITION posDrop = pos;
-      P2PeventSink *pP2PeventSink = s_oCListP2PeventSink.GetNext ( pos );
+      P2PeventSink *pP2PeventSink = *it;
       if ( pP2PeventSink->nSinkID != nSinkID )
-        continue;
-      s_oCListP2PeventSink.RemoveAt ( posDrop );
+      { ++it; continue; }
+      it = s_oListP2PeventSink.erase ( it );
       delete pP2PeventSink;
       bResult = TRUE;
     }
@@ -7943,7 +7949,7 @@ CreateP2PeventSinkdebug ( DWORD_PTR dwCBKey, P2PeventCBFnc pCBFnc, bool bReg4all
 
     // Persist
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    s_oCListP2PeventSink.AddTail ( pSink );
+    s_oListP2PeventSink.push_back ( pSink );
 
     // Done
     CalcP2PeventRegMask ( );
@@ -7978,7 +7984,7 @@ CreateP2PeventSink ( P2PeerTarget *pTarget
 
     // Persist
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    s_oCListP2PeventSink.AddTail ( pSink );
+    s_oListP2PeventSink.push_back ( pSink );
 
     // Done
     CalcP2PeventRegMask ( );
@@ -7997,20 +8003,21 @@ BOOL
 EnumP2PeventSink ( P2PeventSinkID& nSinkID )
 {
     // Initialisation
-    POSITION pos = s_oCListP2PeventSink.GetHeadPosition();
-    if ( nSinkID == 0 && pos )
+    auto       it    = s_oListP2PeventSink.begin();
+    const auto itEnd = s_oListP2PeventSink.end();
+    if ( nSinkID == 0 && it != itEnd )
     {
-       nSinkID = s_oCListP2PeventSink.GetNext(pos)->nSinkID;
+       nSinkID = (*it)->nSinkID;
        return TRUE;
     }
 
     // Interation
-    while ( pos )
+    while ( it != itEnd )
     {
-      P2PeventSink *pP2PeventSink = s_oCListP2PeventSink.GetNext(pos);
-      if ( pP2PeventSink->nSinkID == nSinkID && pos )
+      const P2PeventSink *pP2PeventSink = *it++;
+      if ( pP2PeventSink->nSinkID == nSinkID && it != itEnd )
       {
-         nSinkID = s_oCListP2PeventSink.GetNext(pos)->nSinkID;
+         nSinkID = (*it)->nSinkID;
          return TRUE;
       }
     }
@@ -8047,11 +8054,13 @@ PerformP2PeventNotn ( P2Pevent *pEvent )
 
     // Loop for all registered objects
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    POSITION pos = s_oCListP2PeventSink.GetHeadPosition();
-    while ( pos )
+    for ( auto it = s_oListP2PeventSink.begin(); it != s_oListP2PeventSink.end(); )
     {
       // Filter notifications
-      pP2PeventSink = s_oCListP2PeventSink.GetNext ( pos );
+      // NOTES: Step past the sink before using it, as GetNext did: the
+      //        callback below may change the list (refer the list's notes,
+      //        including why it must not close this very sink)
+      pP2PeventSink = *it++;
       if ( (pP2PeventSink->dwNotifications&(1<<eClass)) == 0 )
         continue;
       nNotn++;
@@ -8147,14 +8156,12 @@ RegP2PeventCmd ( P2PeventSinkID nSinkID
     // Locate nominated P2PeventSink
     // NOTES: Expectation is that the sink exists
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    POSITION   pos = s_oCListP2PeventSink.GetHeadPosition();
-    while ( pos )
-    {
-      pSink = s_oCListP2PeventSink.GetNext ( pos );
-      if ( pSink->nSinkID == nSinkID )
+    for ( P2PeventSink *pEach : s_oListP2PeventSink )
+      if ( pEach->nSinkID == nSinkID )
+      {
+        pSink = pEach;
         break;
-      pSink = 0;
-    }
+      }
 
     // To be sure, to be sure
     if ( !pSink )
