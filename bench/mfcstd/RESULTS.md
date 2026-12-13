@@ -4,7 +4,8 @@ How to run the comparison is in `README.md`, in this folder. This file records w
 Raw output: `results/round1/` (both platforms), `results/round2/` (timer queue and sink list on
 `std::vector`, both platforms, Linux with the two new cases), `results/round3/` (Windows again,
 with the new cases), `results/round4/` (Msgcore heap registry pooled, both platforms) and `results/round5/`
-(Msgcore heap registry as an open-addressing set, both platforms).
+(Msgcore heap registry as an open-addressing set, both platforms) and `results/round6/` (hub connection
+lists pooled, on top of round 5, both platforms).
 
 ## Round 1 (2026-12-13)
 
@@ -390,3 +391,49 @@ Targetcore `p4-master` / `mfc-to-std` (cb24916's library code) against Msgcore `
 | Drop-in `std::unordered_set` | list ops +8-11% | equal or faster | replace |
 | Pooled `std::pmr::unordered_set` | list ops +3.5-4.9%; unrelated reads +10-18% | equal | do not adopt |
 | Open addressing in one `std::vector` | list ops equal or 3-4% faster; no side effects | list ops 10-13% faster; nothing slower; TSan 0 | **adopt**: fast-forward `mfc-to-std-heapflat` into Msgcore `mfc-to-std` |
+
+## Round 6: hub connection lists on a pool (2026-12-13)
+
+### What changed
+
+Targetcore `mfc-to-std-conpool` `0dbdf3d`: the hub's `m_oListP2PmsgCon` and `m_oListP2PexpCon` become
+`std::pmr::list` over one `std::pmr::unsynchronized_pool_resource` per hub, so connect and disconnect
+reuse list nodes as `CList`'s `CPlex` did. Every mutation holds `s_oCSectionP2PmsgHub`. Msgcore on the new
+side is `mfc-to-std-heapflat` (round 5). Old side as before: Targetcore 3.15.3, Msgcore 4.0.1.
+
+Verification before the bench: Debug x64 build clean (29 warnings, the same 29 as before), exports
+unchanged (1119), MscsUnitTests 219 cases / 1290 checks pass, 10 mesh harnesses exit 0.
+
+### Results
+
+| case | Windows | Linux |
+|---|---|---|
+| `con_enum` K=16 | **-11.5% faster** | -0.2% within |
+| `con_enum` K=64 | **-13.4% faster** | **-19.2% faster** |
+| `con_churn` cycles=20 | +0.7% within | +2.3% within |
+| `con_retain` K=16 / K=64 | +0.3% / +0.8% within | +0.7% / -0.2% within |
+| `hub_exists` T=4 | **-17.0% faster** | within |
+| `pump_exists` T=4 | -0.9% within | within |
+| Msgcore `list_append` / `list_fill_drophead` | within, 512 -4.3% faster | **-11 .. -14% faster** |
+| Msgcore `capi_mgr` create+destroy | **+3.5% SLOWER** | within |
+
+- Windows `results-20261213-1844`, Linux `linux-r6-20261213-1858`. `perf_fanout` and `msgstore_bench`
+  within spread on Windows; on Linux `rootpath` 3-6% faster. No Linux case separated slower. TSan on the new
+  side: 0 reports.
+- `capi_mgr` does not touch the connection lists or the heap registry; +3.5% with no code change in its
+  path, treated as variance until it repeats.
+- In Windows `con_enum` rounds 1-5 were 5-10% faster within spread; with the pool both K separate.
+
+### One failed run (Windows)
+
+Windows run 9 of `mfcstd_bench`, new side, exited 1: `cons: only 16 of 17 connections up` (one client
+connection not accepted within 15 s), so that run has no `con_enum` / `con_retain` numbers. Not seen in any
+earlier run of either side, nor in 40 further `cons`-only runs per side (alternating, all pass), nor in
+the 10 Linux runs. All list mutations hold the hub lock, so the pool is not shared unsynchronised. Cause not
+found; open.
+
+### Decision input
+
+| change | Windows | Linux | proposal |
+|---|---|---|---|
+| Pooled hub connection lists | connection walks 11-13% faster, nothing slower in Targetcore | `con_enum` K=64 19% faster, nothing slower | adopt if the run-9 failure does not repeat; owner's decision |
