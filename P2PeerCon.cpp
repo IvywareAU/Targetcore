@@ -1235,7 +1235,7 @@ ASSERT(m_pOVERLAPPEDrecv);
     //        idle stays up.  It does NOT revive a connection the pause already
     //        dropped, and is not meant to.
     //      : A dropped connection DOES still receive this signal.  Drop() does
-    //        not take the object off the hub's m_oCListP2PmsgCon - it closes
+    //        not take the object off the hub's m_oListP2PmsgCon - it closes
     //        m_hFile, clears m_hFileCPort and posts P2P_Close - so ConSignal
     //        still walks it and Signal() still posts here through m_hCPort,
     //        which the hub owns and which stays valid.  Harmless: Drop() has

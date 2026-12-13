@@ -32,6 +32,8 @@
 #include <vector>
 #include <list>
 #include <deque>
+#include <atomic>
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <mutex>
@@ -1285,6 +1287,22 @@ struct P2PmsgHubAddrHash
 static std::unordered_map<std::wstring, std::vector<P2PmsgHubMgr*>, P2PmsgHubAddrHash, std::equal_to<> >
                                                      s_mapP2PmsgHubAddr;
 static bool m_bP2PmsgExplorer_Hub = false;
+//  A posted connection's P2PconID
+//  NOTES: Was the connection's CList POSITION in its hub's list - a node
+//         address, so a freed node reused for a later connection gave that
+//         connection a dropped one's ID, and the explorer, which carries the
+//         ID in a message and reads it back with c_int(), cut it to 32 bits.
+//         Since the MFC -> std substitution (MFC_COLLECTIONS_PLAN.md, stage 7)
+//         a process-wide counter: unique for the life of the process, never 0
+//         (0 is "not posted"), and small
+static P2PconID
+NewP2PconID ( )
+{
+    static std::atomic<P2PconID> s_nNext { 0 };
+    P2PconID n;
+    do n = ++s_nNext; while ( n == 0 );
+    return n;
+}
 class P2PmsgPumpMgr;
 class P2PmsgHubMgr
 {
@@ -1317,7 +1335,7 @@ class P2PmsgHubMgr
           UnfileRegistered ( );
           s_ThreadID_P2PmsgHub.RemoveKey ( m_nHubID );
           ASSERT(m_pP2PmsgSinkmap==nullptr);
-          // Delete the pump object(s) tracked in m_oCListP2PmsgPump (the msg pump, plus
+          // Delete the pump object(s) tracked in m_oListP2PmsgPump (the msg pump, plus
           // the explorer pump if one was created). ~P2PmsgPump closes each pump's
           // completion port (m_hIOCP) and unregisters it from s_ThreadID_P2PmsgPump;
           // m_apP2PmsgPump below owns only the pointer-storage array, not the objects.
@@ -1326,8 +1344,8 @@ class P2PmsgHubMgr
           // cycles exhausted RLIMIT_MEMLOCK and the next CreateIoCompletionPort() failed
           // with ENOMEM (surfaced by the Phase-5 teardown stress under ASan). No other
           // code deletes pumps, so this cannot double-free.
-          while ( m_oCListP2PmsgPump.GetCount() )
-            delete m_oCListP2PmsgPump.RemoveHead();
+          while ( !m_oListP2PmsgPump.empty() )
+            { P2PmsgPump *p = m_oListP2PmsgPump.front(); m_oListP2PmsgPump.pop_front(); delete p; }
           if ( m_apP2PmsgPump )
             delete [] m_apP2PmsgPump;
           // Match the ctor's InitializeCriticalSection ( &m_oCSection ). ~P2PmsgPump
@@ -1395,7 +1413,7 @@ class P2PmsgHubMgr
           pP2PmsgPump -> m_nHubID        = m_nHubID;
           pP2PmsgPump -> m_pTarget = dynamic_cast<P2PeerTarget *>(m_pHub);
           pP2PmsgPump -> m_pP2PmsgHubMgr = this;
-          m_oCListP2PmsgPump.AddTail ( pP2PmsgPump );
+          m_oListP2PmsgPump.push_back ( pP2PmsgPump );
           return pP2PmsgPump;
         }
       P2PmsgPump*
@@ -1407,7 +1425,7 @@ class P2PmsgHubMgr
           m_pP2Pexplorer -> m_nHubID        = m_nHubID;
           m_pP2Pexplorer -> m_pTarget = dynamic_cast<P2PeerTarget *>(m_pHub);
           m_pP2Pexplorer -> m_pP2PmsgHubMgr = this;
-          m_oCListP2PmsgPump.AddTail ( m_pP2Pexplorer );
+          m_oListP2PmsgPump.push_back ( m_pP2Pexplorer );
           return m_pP2Pexplorer;
         }
       P2PmsgSink*
@@ -1428,15 +1446,9 @@ class P2PmsgHubMgr
         RemoveP2PmsgPump ( P2PmsgPump *pP2PmsgPump )
         {
           ASSERT(!pP2PmsgPump->m_bP2Pexplorer);
-          POSITION pos = m_oCListP2PmsgPump.GetHeadPosition();
-          while ( pos )
-          {
-            POSITION posDrop = pos;
-            if ( pP2PmsgPump != m_oCListP2PmsgPump.GetNext(pos) )
-              continue;
-            m_oCListP2PmsgPump.RemoveAt ( posDrop );
-            pos = 0;
-          }
+          auto it = std::find ( m_oListP2PmsgPump.begin(), m_oListP2PmsgPump.end(), pP2PmsgPump );
+          if ( it != m_oListP2PmsgPump.end() )
+            m_oListP2PmsgPump.erase ( it );
         }
       void
         RemoveP2Pexplorer ( P2PmsgPump *pP2Pexplorer )
@@ -1444,15 +1456,9 @@ class P2PmsgHubMgr
           ASSERT(m_pP2Pexplorer==pP2Pexplorer);
           m_pP2Pexplorer = 0;
           //P2PmsgPump *pP2PmsgPump;
-          POSITION pos = m_oCListP2PmsgPump.GetHeadPosition();
-          while ( pos )
-          {
-            POSITION posDrop = pos;
-            if ( pP2Pexplorer != m_oCListP2PmsgPump.GetNext(pos) )
-              continue;
-            m_oCListP2PmsgPump.RemoveAt ( posDrop );
-            pos = 0;
-          }
+          auto it = std::find ( m_oListP2PmsgPump.begin(), m_oListP2PmsgPump.end(), pP2Pexplorer );
+          if ( it != m_oListP2PmsgPump.end() )
+            m_oListP2PmsgPump.erase ( it );
         }
       void
         RemoveP2PmsgSink ( P2PmsgSink *pP2PmsgSink )
@@ -1504,40 +1510,30 @@ class P2PmsgHubMgr
       void
         PostP2PmsgCon ( P2PeerCon *pCon )
         {
-          POSITION pos = m_oCListP2PmsgCon.GetHeadPosition();
-          while ( pos )
-          {
-            if ( pCon == m_oCListP2PmsgCon.GetNext(pos) )
+          if ( std::find ( m_oListP2PmsgCon.begin(), m_oListP2PmsgCon.end(), pCon ) != m_oListP2PmsgCon.end() )
             { ASSERT(0); return; }     // Should never happen
-          }
           s_P2PmsgCon_HubID.SetAt ( (DWORD_PTR)pCon, m_nHubID );
-          m_oCListP2PmsgCon.AddTail ( pCon );
-          pCon -> m_nP2PconID = (P2PconID)m_oCListP2PmsgCon.GetTailPosition();
+          m_oListP2PmsgCon.push_back ( pCon );
+          pCon -> m_nP2PconID = NewP2PconID ( );
           RouteLink ( pCon );                    // route-child-index (F-P4-10)
         }
       void
         PostP2PexpCon ( P2PeerCon *pCon )
         {
-          POSITION pos = m_oCListP2PexpCon.GetHeadPosition();
-          while ( pos )
-          {
-            if ( pCon == m_oCListP2PexpCon.GetNext(pos) )
+          if ( std::find ( m_oListP2PexpCon.begin(), m_oListP2PexpCon.end(), pCon ) != m_oListP2PexpCon.end() )
             { ASSERT(0); return; }     // Should never happen
-          }
           s_P2PexpCon_HubID.SetAt ( (DWORD_PTR)pCon, m_nHubID );
-          m_oCListP2PexpCon.AddTail ( pCon );
-          pCon -> m_nP2PconID = (P2PconID)m_oCListP2PexpCon.GetTailPosition();
+          m_oListP2PexpCon.push_back ( pCon );
+          pCon -> m_nP2PconID = NewP2PconID ( );
         }
       void
         DropP2PmsgCon ( P2PeerCon *pCon )
         {
-          POSITION pos = m_oCListP2PmsgCon.GetHeadPosition();
-          while ( pos )
+          for ( auto it = m_oListP2PmsgCon.begin(); it != m_oListP2PmsgCon.end(); )
           {
-            POSITION posRemove = pos;
-            if ( pCon != m_oCListP2PmsgCon.GetNext(pos) )
-              continue;
-            m_oCListP2PmsgCon.RemoveAt ( posRemove );
+            if ( *it != pCon )
+              { ++it; continue; }
+            it = m_oListP2PmsgCon.erase ( it );
             s_P2PmsgCon_HubID.RemoveKey( (DWORD_PTR)pCon );
             pCon -> m_nP2PconID = 0;
             RouteUnlink ( pCon );                // route-child-index (F-P4-10)
@@ -1623,23 +1619,20 @@ class P2PmsgHubMgr
           m_sRouteHub = pHub;
           m_mapRouteSeg .clear ( );
           m_vecRouteWalk.clear ( );
-          POSITION pos = m_oCListP2PmsgCon.GetHeadPosition();    // list order == seq order
-          while ( pos )
+          for ( auto itCon = m_oListP2PmsgCon.begin(); itCon != m_oListP2PmsgCon.end(); )    // list order == seq order
           {
-            P2PeerCon *pCon = m_oCListP2PmsgCon.GetNext ( pos );
+            P2PeerCon *pCon = *itCon++;
             RouteFile ( pCon, m_mapRouteCon[pCon] );
           }
         }
       void
         DropP2PexpCon ( P2PeerCon *pCon )
         {
-          POSITION pos = m_oCListP2PexpCon.GetHeadPosition();
-          while ( pos )
+          for ( auto it = m_oListP2PexpCon.begin(); it != m_oListP2PexpCon.end(); )
           {
-            POSITION posRemove = pos;
-            if ( pCon != m_oCListP2PexpCon.GetNext(pos) )
-              continue;
-            m_oCListP2PexpCon.RemoveAt ( posRemove );
+            if ( *it != pCon )
+              { ++it; continue; }
+            it = m_oListP2PexpCon.erase ( it );
             s_P2PexpCon_HubID.RemoveKey( (DWORD_PTR)pCon );
             pCon -> m_nP2PconID = 0;
           }
@@ -1684,11 +1677,15 @@ class P2PmsgHubMgr
       P2PeerHub       *m_pHub;
       bool             m_bP2PmsgExplorer;
       P2PmsgSinkmap   *m_pP2PmsgSinkmap;
-      CList<P2PmsgPump*> m_oCListP2PmsgPump;
-      CList<P2PeerCon*>   m_oCListP2PmsgCon;
-      CList<P2PeerCon*>   m_oCListP2PexpCon;
+      //  std::list since the MFC -> std substitution (MFC_COLLECTIONS_PLAN.md,
+      //  stage 7): insertion order, as before (EnumP2PmsgCon documents it),
+      //  and a walk may drop the connection in hand - every walk takes the
+      //  element and advances BEFORE its body, as CList's GetNext did
+      std::list<P2PmsgPump*> m_oListP2PmsgPump;
+      std::list<P2PeerCon*>  m_oListP2PmsgCon;
+      std::list<P2PeerCon*>  m_oListP2PexpCon;
       //  route-child-index (p2p_performance F-P4-10): which connections
-      //  RouteP2PeerMsg's pick has to ASK. m_oCListP2PmsgCon stays the truth
+      //  RouteP2PeerMsg's pick has to ASK. m_oListP2PmsgCon stays the truth
       //  and the predicate is unchanged
       //  NOTES: WHY IT IS EXACT. A connection strictly below the hub is picked
       //         only for a destination it equals or prefixes (on a hop
@@ -1983,8 +1980,8 @@ CloseP2Pexpump ( )
     // Posted P2PeerCon objects
     // NOTES: The explorer's connections live in their OWN list.  PostP2PexpCon
     //        /DropP2PexpCon mirror PostP2PmsgCon/DropP2PmsgCon exactly, but the
-    //        teardown did not: CloseP2PmsgHub() sweeps m_oCListP2PmsgCon with
-    //        Destroy()+Drop() and NOTHING anywhere swept m_oCListP2PexpCon, so
+    //        teardown did not: CloseP2PmsgHub() sweeps m_oListP2PmsgCon with
+    //        Destroy()+Drop() and NOTHING anywhere swept m_oListP2PexpCon, so
     //        every connection ever posted to an explorer outlived the process
     //        along with its OVERLAPPED buffers (32 KB apiece from
     //        MakeOVERLAPPED).  Found by fixing F-S5-4: with the expump's thread
@@ -2023,10 +2020,9 @@ CloseP2Pexpump ( )
     //        is correct either way and is what runs on the paths this does not touch.
     CList<P2PeerCon*> oConPinned;
     {
-      POSITION posPin = pP2PmsgHub->m_oCListP2PexpCon.GetHeadPosition ( );
-      while ( posPin )
+      for ( auto itConPin = pP2PmsgHub->m_oListP2PexpCon.begin(); itConPin != pP2PmsgHub->m_oListP2PexpCon.end(); )
       {
-        P2PeerCon *pConPin = pP2PmsgHub->m_oCListP2PexpCon.GetNext ( posPin );
+        P2PeerCon *pConPin = *itConPin++;
         if ( pConPin )
         {
           pConPin -> AddRef ( );
@@ -2035,19 +2031,15 @@ CloseP2Pexpump ( )
       }
     }
 
-    for ( INT_PTR iCon = 0; iCon < pP2PmsgHub->m_oCListP2PexpCon.GetCount(); )
+    for ( size_t iCon = 0; iCon < pP2PmsgHub->m_oListP2PexpCon.size(); )
     {
-      POSITION posCon = pP2PmsgHub->m_oCListP2PexpCon.FindIndex ( iCon );
-      if ( !posCon )
-        break;
-
-      P2PeerCon *pCon    = pP2PmsgHub->m_oCListP2PexpCon.GetAt ( posCon );
-      INT_PTR    nBefore = pP2PmsgHub->m_oCListP2PexpCon.GetCount();
+      P2PeerCon *pCon    = *std::next ( pP2PmsgHub->m_oListP2PexpCon.begin(), (ptrdiff_t)iCon );
+      size_t     nBefore = pP2PmsgHub->m_oListP2PexpCon.size();
 
       pCon -> Destroy ( );
       pCon -> Drop ( 0 );
 
-      if ( pP2PmsgHub->m_oCListP2PexpCon.GetCount() >= nBefore )
+      if ( pP2PmsgHub->m_oListP2PexpCon.size() >= nBefore )
         iCon++;                    // nothing left the list -- step over it
     }
 
@@ -2280,23 +2272,24 @@ EnumP2PexpCon ( P2PexpumpID nExpumpID, P2PeerCon **ppCon )
                     , nHubID )
            ->Throw  ( );
     if ( !ppCon )
-      return pP2PmsgHub->m_oCListP2PexpCon.GetCount() ? TRUE : FALSE;
+      return pP2PmsgHub->m_oListP2PexpCon.empty() ? FALSE : TRUE;
 
     // Initialisation
-    POSITION pos = pP2PmsgHub->m_oCListP2PexpCon.GetHeadPosition();
-    if ( *ppCon == 0 && pos )
+    const auto& oList = pP2PmsgHub->m_oListP2PexpCon;
+    auto it = oList.begin();
+    if ( *ppCon == 0 && it != oList.end() )
     {
-      *ppCon = pP2PmsgHub->m_oCListP2PexpCon.GetNext(pos);
+      *ppCon = *it;
        return TRUE;
     }
 
     // Interation
-    while ( pos )
+    while ( it != oList.end() )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PexpCon.GetNext(pos);
-      if ( pCon == *ppCon && pos )
+      P2PeerCon *pCon = *it++;
+      if ( pCon == *ppCon && it != oList.end() )
       {
-        *ppCon = pP2PmsgHub->m_oCListP2PexpCon.GetNext(pos);
+        *ppCon = *it;
          return TRUE;
       }
     }
@@ -2520,10 +2513,9 @@ QueryP2PmsgExp_Pmp ( P2PumpID nPumpID, LPCTADDR lpszDestin, BOOL bVerbose )
 
     // Delegate request to internal notification sequence
     P2PsafeCS   oSafeCS_Pump = s_oCSectionP2PmsgPump;
-    POSITION    pos = pHubMgr -> m_oCListP2PmsgPump.GetHeadPosition();
-    while ( pos )
+    for ( auto itPump = pHubMgr -> m_oListP2PmsgPump.begin(); itPump != pHubMgr -> m_oListP2PmsgPump.end(); )
     {
-      pP2PmsgPump = pHubMgr -> m_oCListP2PmsgPump.GetNext(pos);
+      pP2PmsgPump = *itPump++;
       if ( nPumpID == 0                      ||
            nPumpID == pP2PmsgPump->m_nPumpID    )
         NotifyP2PmsgExp_Pmp ( pP2PmsgPump->m_pP2PmsgHubMgr, pP2PmsgPump
@@ -2578,10 +2570,9 @@ QueryP2PmsgExp_Con ( P2PconID nP2PconID, LPCTADDR lpszDestin, BOOL bVerbose )
            ->Throw  ( );
 
     // Enumerate all P2PeerCon's supported by Hub
-    POSITION pos =pP2PmsgPump->m_pP2PmsgHubMgr->m_oCListP2PmsgCon.GetHeadPosition();
-    while ( pos )
+    for ( auto itPump = pP2PmsgPump->m_pP2PmsgHubMgr->m_oListP2PmsgCon.begin(); itPump != pP2PmsgPump->m_pP2PmsgHubMgr->m_oListP2PmsgCon.end(); )
     {
-      P2PeerCon *pCon = pP2PmsgPump->m_pP2PmsgHubMgr->m_oCListP2PmsgCon.GetNext ( pos );
+      P2PeerCon *pCon = *itPump++;
       //if ( nP2PconID == 0                  ||
       //     nP2PconID == pCon->GetP2PconID()   )
         NotifyP2PmsgExp_Con ( pP2PmsgPump->m_pP2PmsgHubMgr, pCon, lpszDestin );
@@ -3280,13 +3271,13 @@ DropP2PmsgCon ( P2PeerCon *pCon )
     //        caller of which is P2PeerConPlc::Release() immediately before
     //        `delete this` (P2PeerCon.cpp:4461), consulted the first one alone.
     //        So an explorer connection was deleted while still listed in
-    //        m_oCListP2PexpCon and still keyed in s_P2PexpCon_HubID.  Two
+    //        m_oListP2PexpCon and still keyed in s_P2PexpCon_HubID.  Two
     //        consequences, and the second is the worse one: EnumP2PexpCon()
     //        walks that list and dereferences whatever is in it, and every
     //        s_P2PexpCon_HubID lookup is keyed on the raw ADDRESS - so once the
     //        allocator hands that address to something else, an unrelated
     //        object answers "yes, I am a registered explorer connection of hub
-    //        N".  Measured: a sweep of m_oCListP2PexpCon at expump close took a
+    //        N".  Measured: a sweep of m_oListP2PexpCon at expump close took a
     //        heap-use-after-free on the connection phase 4 had already dropped.
     //      : Which registry it is decides which list to unlink it from; the
     //        rest of the sequence is identical, so it is a lookup and a branch
@@ -3370,7 +3361,7 @@ GetP2PmsgHubConCount ( P2PmsgHubID nHubID )
            ->Throw  ( );
 
     // Post
-    return (int)pP2PmsgHub->m_oCListP2PmsgCon.GetCount();
+    return (int)pP2PmsgHub->m_oListP2PmsgCon.size();
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -3442,7 +3433,7 @@ GetP2PmsgHubQueCount ( P2PmsgHubID nHubID )
     if ( !pP2PmsgHub )
       return 0;
 
-    // The hub's own pump is NOT in m_oCListP2PmsgPump - that list holds the
+    // The hub's own pump is NOT in m_oListP2PmsgPump - that list holds the
     // pumps the hub MANUFACTURED (CreateP2PmsgPump, CreateP2Pexplorer), and
     // the hub's own was adopted.  It is reached by thread ID instead, which
     // for that pump is the hub ID itself
@@ -3451,10 +3442,9 @@ GetP2PmsgHubQueCount ( P2PmsgHubID nHubID )
     if ( s_ThreadID_P2PmsgPump.Lookup((DWORD_PTR)nHubID,pOwn) && pOwn )
       uQueued += pOwn -> GetCount ( );
 
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgPump.GetHeadPosition();
-    while ( pos )
+    for ( auto itPump = pP2PmsgHub->m_oListP2PmsgPump.begin(); itPump != pP2PmsgHub->m_oListP2PmsgPump.end(); )
     {
-      P2PmsgPump *pPump = pP2PmsgHub->m_oCListP2PmsgPump.GetNext(pos);
+      P2PmsgPump *pPump = *itPump++;
       if ( pPump && pPump != pOwn )       // never count the same pump twice
         uQueued += pPump -> GetCount ( );
     }
@@ -3488,10 +3478,9 @@ GetP2PmsgHubAcceptedCount ( P2PmsgHubID nHubID )
     // list would report N accepted connections as N*(N+1), and would do it in
     // the one field an operator is being invited to alarm on
     UINT     uAccepted = 0;
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition();
-    while ( pos )
+    for ( auto itCon = pP2PmsgHub->m_oListP2PmsgCon.begin(); itCon != pP2PmsgHub->m_oListP2PmsgCon.end(); )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
+      P2PeerCon *pCon = *itCon++;
       if ( pCon && pCon->GetMode() == P2PeerCon_SERVICE )
         uAccepted += (UINT)pCon->GetAcceptedCount ( );
     }
@@ -3525,10 +3514,9 @@ GetP2PmsgHubHeldCount ( P2PmsgHubID nHubID )
       return 0;
 
     UINT     uHeld = 0;
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition();
-    while ( pos )
+    for ( auto itCon = pP2PmsgHub->m_oListP2PmsgCon.begin(); itCon != pP2PmsgHub->m_oListP2PmsgCon.end(); )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
+      P2PeerCon *pCon = *itCon++;
       if ( pCon )
         uHeld += (UINT)pCon->GetRecvThrottleCount ( );
     }
@@ -3611,23 +3599,21 @@ P2PdbgSnapshot ( std::vector<P2PdbgHubInfo>& vHubs )
       h.nHeld     = GetP2PmsgHubHeldCount     ( pHub->m_nHubID );
       h.nPumpsMax = pHub->m_nPumpsMax;
 
-      // The hub's own pump is not in m_oCListP2PmsgPump (refer
+      // The hub's own pump is not in m_oListP2PmsgPump (refer
       // GetP2PmsgHubQueCount); it is the pump of the thread the hub IS
       P2PmsgPump *pOwn = 0;
       if ( s_ThreadID_P2PmsgPump.Lookup((DWORD_PTR)pHub->m_nHubID,pOwn) && pOwn )
         h.vPumps.push_back ( PumpInfo ( pOwn ) );
-      POSITION posPump = pHub->m_oCListP2PmsgPump.GetHeadPosition ( );
-      while ( posPump )
+      for ( auto itPumpPump = pHub->m_oListP2PmsgPump.begin(); itPumpPump != pHub->m_oListP2PmsgPump.end(); )
       {
-        P2PmsgPump *p = pHub->m_oCListP2PmsgPump.GetNext ( posPump );
+        P2PmsgPump *p = *itPumpPump++;
         if ( p && p != pOwn )
           h.vPumps.push_back ( PumpInfo ( p ) );
       }
 
-      POSITION posCon = pHub->m_oCListP2PmsgCon.GetHeadPosition ( );
-      while ( posCon )
+      for ( auto itConCon = pHub->m_oListP2PmsgCon.begin(); itConCon != pHub->m_oListP2PmsgCon.end(); )
       {
-        P2PeerCon *pCon = pHub->m_oCListP2PmsgCon.GetNext ( posCon );
+        P2PeerCon *pCon = *itConCon++;
         if ( !pCon )
           continue;
         const P2Paddr oPeer = pCon->CopyP2Paddress ( );
@@ -3670,23 +3656,24 @@ EnumP2PmsgCon    ( P2PmsgHubID nHubID, P2PeerCon **ppCon )
                     , nHubID )
            ->Throw  ( );
     if ( !ppCon )
-      return pP2PmsgHub->m_oCListP2PmsgCon.GetCount() ? TRUE : FALSE;
+      return pP2PmsgHub->m_oListP2PmsgCon.empty() ? FALSE : TRUE;
 
     // Initialisation
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition();
-    if ( *ppCon == 0 && pos )
+    const auto& oList = pP2PmsgHub->m_oListP2PmsgCon;
+    auto it = oList.begin();
+    if ( *ppCon == 0 && it != oList.end() )
     {
-      *ppCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
+      *ppCon = *it;
        return TRUE;
     }
 
     // Interation
-    while ( pos )
+    while ( it != oList.end() )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
-      if ( pCon == *ppCon && pos )
+      P2PeerCon *pCon = *it++;
+      if ( pCon == *ppCon && it != oList.end() )
       {
-        *ppCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
+        *ppCon = *it;
          return TRUE;
       }
     }
@@ -3731,10 +3718,9 @@ RetainP2PmsgCons ( P2PmsgHubID nHubID, std::vector<P2PeerCon *>& vCons )
            ->Message("nHubID=%i has no P2PmsgHub context"
                     , nHubID )
            ->Throw  ( );
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition();
-    while ( pos )
+    for ( auto itCon = pP2PmsgHub->m_oListP2PmsgCon.begin(); itCon != pP2PmsgHub->m_oListP2PmsgCon.end(); )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
+      P2PeerCon *pCon = *itCon++;
       if ( pCon && pCon->TryAddRef ( ) )
         vCons.push_back ( pCon );
     }
@@ -3799,10 +3785,9 @@ PickP2PmsgCon    ( P2PmsgHubID nHubID
            ->Message("nHubID=%i has no P2PmsgHub context"
                     , nHubID )
            ->Throw  ( );
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition();
-    while ( pos )
+    for ( auto itCon = pP2PmsgHub->m_oListP2PmsgCon.begin(); itCon != pP2PmsgHub->m_oListP2PmsgCon.end(); )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext(pos);
+      P2PeerCon *pCon = *itCon++;
       if ( pCon && pfnPick ( pCon, pvPick ) )
         return pCon;
     }
@@ -3888,10 +3873,10 @@ PickP2PmsgConIndexed ( P2PmsgHubID nHubID, P2PaddrSTR pHub, P2PaddrSTR pDst
 
 #if defined(_DEBUG) || defined(P2P_ROUTE_CHECK)
     P2PeerCon *pRef = 0;
-    POSITION   pos  = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition();
-    while ( pos && !pRef )
+    for ( auto it = pP2PmsgHub->m_oListP2PmsgCon.begin();
+          it != pP2PmsgHub->m_oListP2PmsgCon.end() && !pRef; )
     {
-      P2PeerCon *pCon = pP2PmsgHub->m_oCListP2PmsgCon.GetNext ( pos );
+      P2PeerCon *pCon = *it++;
       if ( pCon && pfnPick ( pCon, pvPick ) )
         pRef = pCon;
     }
@@ -3979,7 +3964,7 @@ CloseP2PmsgHub ( )
     s_ThreadID_P2PmsgHub.Lookup ( nHubID, pP2PmsgHub );
 
     // Posted P2PeerCon objects
-    // NOTES: Destroy()+Drop() DELETE connections out of m_oCListP2PmsgCon --
+    // NOTES: Destroy()+Drop() DELETE connections out of m_oListP2PmsgCon --
     //        the swept one itself (Drop -> final Release -> DropP2PmsgCon,
     //        which RemoveAt()s it) and, for a listening con, the accepted
     //        clones it owns.  A POSITION walk cannot survive that: GetNext()
@@ -4020,10 +4005,9 @@ CloseP2PmsgHub ( )
     //        is correct either way and is what runs on the paths this does not touch.
     CList<P2PeerCon*> oConPinned;
     {
-      POSITION posPin = pP2PmsgHub->m_oCListP2PmsgCon.GetHeadPosition ( );
-      while ( posPin )
+      for ( auto itConPin = pP2PmsgHub->m_oListP2PmsgCon.begin(); itConPin != pP2PmsgHub->m_oListP2PmsgCon.end(); )
       {
-        P2PeerCon *pConPin = pP2PmsgHub->m_oCListP2PmsgCon.GetNext ( posPin );
+        P2PeerCon *pConPin = *itConPin++;
         if ( pConPin )
         {
           pConPin -> AddRef ( );
@@ -4032,19 +4016,15 @@ CloseP2PmsgHub ( )
       }
     }
 
-    for ( INT_PTR iCon = 0; iCon < pP2PmsgHub->m_oCListP2PmsgCon.GetCount(); )
+    for ( size_t iCon = 0; iCon < pP2PmsgHub->m_oListP2PmsgCon.size(); )
     {
-      POSITION posCon = pP2PmsgHub->m_oCListP2PmsgCon.FindIndex ( iCon );
-      if ( !posCon )
-        break;
-
-      P2PeerCon *pCon    = pP2PmsgHub->m_oCListP2PmsgCon.GetAt ( posCon );
-      INT_PTR    nBefore = pP2PmsgHub->m_oCListP2PmsgCon.GetCount();
+      P2PeerCon *pCon    = *std::next ( pP2PmsgHub->m_oListP2PmsgCon.begin(), (ptrdiff_t)iCon );
+      size_t     nBefore = pP2PmsgHub->m_oListP2PmsgCon.size();
 
       pCon -> Destroy ( );
       pCon -> Drop ( 0 );
 
-      if ( pP2PmsgHub->m_oCListP2PmsgCon.GetCount() >= nBefore )
+      if ( pP2PmsgHub->m_oListP2PmsgCon.size() >= nBefore )
         iCon++;                    // nothing left the list -- step over it
     }
 
@@ -4054,7 +4034,7 @@ CloseP2PmsgHub ( )
     //        io_uring ops.  Every drained completion Release()s the ref that
     //        prepareOVERLAPPED() took; when a con's ops are all drained its
     //        refcount reaches 0 and the final Release() self-deletes it (via
-    //        DropP2PmsgCon, removing it from m_oCListP2PmsgCon).
+    //        DropP2PmsgCon, removing it from m_oListP2PmsgCon).
     //      : A cancelled op completes with ERROR_OPERATION_ABORTED, for which
     //        GetQueuedCompletionStatus returns FALSE but STILL yields its
     //        OVERLAPPED - it MUST be drained, not treated as "no completion".
@@ -4154,7 +4134,7 @@ CreateP2PmsgPump ( P2PmsgHubID nHubID, LPCTNAM lpszName
            ->Throw  ( );
 
     // To be sure, to be sure
-    if ( pP2PmsgHub->m_oCListP2PmsgPump.GetCount() >= (INT_PTR)pP2PmsgHub->m_nPumpsMax )
+    if ( pP2PmsgHub->m_oListP2PmsgPump.size() >= (size_t)pP2PmsgHub->m_nPumpsMax )
       EVERR->Module ("%s(nHubID=%i,pTarget)", __FUNCTION__
                     , nHubID )
            ->Message("Attempt to exceed configured pump limit (%i) for hub"
@@ -4186,10 +4166,9 @@ EnumP2PmsgPump ( P2PmsgHubID nHubID, P2PumpID& nPumpID )
 
     // Locate next
     P2PmsgPump *pP2PmsgPump;
-    POSITION pos = pP2PmsgHub->m_oCListP2PmsgPump.GetHeadPosition();
-    while ( pos )
+    for ( auto itPump = pP2PmsgHub->m_oListP2PmsgPump.begin(); itPump != pP2PmsgHub->m_oListP2PmsgPump.end(); )
     {
-      pP2PmsgPump = pP2PmsgHub->m_oCListP2PmsgPump.GetNext(pos);
+      pP2PmsgPump = *itPump++;
       if ( nPumpID == 0 )
       {
         nPumpID = pP2PmsgPump->m_nPumpID;
