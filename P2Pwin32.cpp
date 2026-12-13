@@ -377,6 +377,47 @@ static
 bool             s_bCSectionP2Pmsg = false;
 static
 UINT             s_uPitimeID = 0;
+
+//
+//  Live timers: PITimerID -> the pump (thread ID) whose queue holds it
+//  NOTES: A timer ID used to BE its pump: threadID*0x100 + a per-pump 16-bit
+//         counter, and KillP2PmsgTimer/CancelP2PmsgTimer found the pump as
+//         ID/0x100. The counter never wrapped at 256, so from a pump's 257th
+//         timer onward ID/0x100 named another thread - Kill and Cancel threw
+//         "pump not started", or, Windows thread IDs being multiples of 4,
+//         reached a different pump. IDs are now a process-wide counter, unique
+//         among live timers and never 0, and this table answers which pump
+//         holds one. Filed by MakeTimerID, unfiled when the timer leaves its
+//         queue: killed (KillTimer), fired (GetTimer) or with its pump
+//         (~P2PmsgPump)
+//       : s_mtxPITimer is a LEAF lock: nothing else is taken while it is held
+//
+static std::mutex                              s_mtxPITimer;
+static std::unordered_map<PITimerID, DWORD>    s_mapPITimer;
+static PITimerID                               s_nPITimerNext = 0;
+static PITimerID
+FilePITimer ( DWORD nPumpID )
+{
+    std::lock_guard<std::mutex> oLock ( s_mtxPITimer );
+    PITimerID nID;
+    do nID = ++s_nPITimerNext;
+    while ( nID == 0 || s_mapPITimer.count ( nID ) );
+    s_mapPITimer.emplace ( nID, nPumpID );
+    return nID;
+}
+static void
+UnfilePITimer ( PITimerID nID )
+{
+    std::lock_guard<std::mutex> oLock ( s_mtxPITimer );
+    s_mapPITimer.erase ( nID );
+}
+static DWORD                                   // 0: no live timer has this ID
+LookupPITimerPump ( PITimerID nID )
+{
+    std::lock_guard<std::mutex> oLock ( s_mtxPITimer );
+    auto it = s_mapPITimer.find ( nID );
+    return it == s_mapPITimer.end ( ) ? 0 : it->second;
+}
 static
 bool             m_bP2PmsgExplorer_Pump = false;
 
@@ -554,7 +595,6 @@ class P2PmsgPump
           m_hIOCP            = 0;
           m_pOVERLAPPED      = 0;
           m_hP2PmsgHubListen = 0;
-          m_nPitimeID        = 0;
           m_pP2Pmsg          = 0;
           m_oP2Paddr         = L"";
           m_bListen          = 0;
@@ -601,7 +641,11 @@ class P2PmsgPump
           while ( m_oCListP2Pmsg.GetCount() )
             ReleaseP2Pmsg ( m_oCListP2Pmsg.RemoveHead() );
           while ( m_oCListP2PmsgPit.GetCount() )
-            ReleaseP2Pmsg ( m_oCListP2PmsgPit.RemoveHead() );
+          {
+            P2Pmsg *pPit = m_oCListP2PmsgPit.RemoveHead();
+            UnfilePITimer ( pPit->iPitimeID );
+            ReleaseP2Pmsg ( pPit );
+          }
 
           // Resources
           DeleteCriticalSection ( &m_oCSection );
@@ -825,16 +869,9 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
       UINT
         MakeTimerID ( )
         {
-TOP:      UINT     uiPitimerID = m_nThreadId*0x100+m_nPitimeID++;
-          POSITION   pos = m_oCListP2PmsgPit.GetHeadPosition();
-          while ( pos )
-          {
-            P2Pmsg *pP2Pmsg = m_oCListP2PmsgPit.GetNext(pos);
-            if ( pP2Pmsg->iPitimeID == uiPitimerID )
-              goto TOP;
-          }
+          // Refer s_mapPITimer: unique among live timers, and filed to this pump
           s_uPitimeID++;
-          return uiPitimerID;
+          return FilePITimer ( m_nThreadId );
         }
       //  Keeps the queue sorted by deadline, equal deadlines first-set first:
       //  the pump only ever looks at the head (PollTimer, GetTimer)
@@ -877,6 +914,7 @@ TOP:      UINT     uiPitimerID = m_nThreadId*0x100+m_nPitimeID++;
             if ( pP2Pmsg->iPitimeID != uPitimerID )
               continue;
             m_oCListP2PmsgPit.RemoveAt ( posKill );
+            UnfilePITimer ( uPitimerID );
             return pP2Pmsg;            // Killed
           }
           return 0;                    // Not located
@@ -891,7 +929,9 @@ TOP:      UINT     uiPitimerID = m_nThreadId*0x100+m_nPitimeID++;
       P2Pmsg*
         GetTimer ( )
         {
-          return m_oCListP2PmsgPit.RemoveHead();
+          P2Pmsg *pP2Pmsg = m_oCListP2PmsgPit.RemoveHead();
+          UnfilePITimer ( pP2Pmsg->iPitimeID );
+          return pP2Pmsg;
         }
 
     // Properties
@@ -954,7 +994,6 @@ TOP:      UINT     uiPitimerID = m_nThreadId*0x100+m_nPitimeID++;
       P2PeerTarget    *m_pTarget;
       P2PmsgPump      *m_pQuePrev;
       P2PmsgPump      *m_pQueNext;
-      USHORT           m_nPitimeID;
       P2Pmsg_Context  *m_pContext;
       bool             m_bRedirect;
       bool             m_bRepump;
@@ -7254,10 +7293,15 @@ UINT
 KillP2PmsgTimer( UINT nTimerID, DWORD nPumpID )
 {
     // Thread context
+    //  Refer s_mapPITimer. An ID no live timer has is "not located", as a
+    //  timer that already fired always was
+    const DWORD nTimerPump = LookupPITimerPump ( nTimerID );
+    if ( !nTimerPump )
+      return nTimerID;
     P2PsafeCS      oSafeCS  = s_oCSectionP2PmsgPump;
     P2PmsgPump *pP2PmsgPump = 0;
-    if ( !s_ThreadID_P2PmsgPump.Lookup(nTimerID/0x100,pP2PmsgPump) ||
-         !pP2PmsgPump                                                   )
+    if ( !s_ThreadID_P2PmsgPump.Lookup(nTimerPump,pP2PmsgPump) ||
+         !pP2PmsgPump                                             )
       EVERR->Module ("%s(%i,%i)", __FUNCTION__
                     , nTimerID, nPumpID )
            ->Message("P2Pmsg pump not started\n"
@@ -7304,10 +7348,21 @@ CancelP2PmsgTimer( UINT nPITimerID, bool bCallback )
     // Pump context
     if ( !pP2Pmsg )
     {
+      //  Refer s_mapPITimer. No live timer with this ID: it fired (or was
+      //  killed) already - the case handled as "not located" below
+      const DWORD nTimerPump = LookupPITimerPump ( nPITimerID );
+      if ( !nTimerPump )
+      {
+        if ( IsEVTRC )
+          EVTRC->Module ("%s(%i)", __FUNCTION__, nPITimerID )
+               ->Message("PITimer already fired; nothing to cancel" )
+               ->Cancel ();
+        return;
+      }
       P2PsafeCS      oSafeCS  = s_oCSectionP2PmsgPump;
       P2PmsgPump *pP2PmsgPump = 0;
-      if ( !s_ThreadID_P2PmsgPump.Lookup(nPITimerID/0x100,pP2PmsgPump) ||
-           !pP2PmsgPump                                                   )
+      if ( !s_ThreadID_P2PmsgPump.Lookup(nTimerPump,pP2PmsgPump) ||
+           !pP2PmsgPump                                             )
         EVERR->Module ("%s(%i)", __FUNCTION__
                       , nPITimerID )
              ->Message("P2Pmsg pump not running\n"
