@@ -1882,7 +1882,7 @@ DrainConOfOVERLAPPED ( ULONG_PTR      ulCompletionKey
 static
 void
 DrainPortOfOVERLAPPED ( P2PmsgPump        *pP2PmsgPump
-                      , CList<P2PeerCon*> &rConPinned )
+                      , const std::vector<P2PeerCon*> &rConPinned )
 {
     //  10ms slices to a half-second ceiling.  A cancellation completion is
     //  posted by the transport as soon as the cancel is accepted, so this is
@@ -1905,10 +1905,8 @@ DrainPortOfOVERLAPPED ( P2PmsgPump        *pP2PmsgPump
       DWORD dwWait = 0;
       if ( nDrainSlices < nDrainSlicesMax )
       {
-        POSITION posOwed = rConPinned.GetHeadPosition ( );
-        while ( posOwed )
+        for ( P2PeerCon *pConOwed : rConPinned )
         {
-          P2PeerCon *pConOwed = rConPinned.GetNext ( posOwed );
           if ( pConOwed && pConOwed->HasQueuedOVERLAPPED() )
           {
             dwWait = dwDrainSlice;
@@ -2018,7 +2016,7 @@ CloseP2Pexpump ( )
     //      : It also makes the sweep's index walk trivial - nothing leaves the list
     //        while it runs - though that walk is left exactly as it was, because it
     //        is correct either way and is what runs on the paths this does not touch.
-    CList<P2PeerCon*> oConPinned;
+    std::vector<P2PeerCon*> oConPinned;    // a snapshot: std::vector since stage 8 of the MFC -> std substitution
     {
       for ( auto itConPin = pP2PmsgHub->m_oListP2PexpCon.begin(); itConPin != pP2PmsgHub->m_oListP2PexpCon.end(); )
       {
@@ -2026,7 +2024,7 @@ CloseP2Pexpump ( )
         if ( pConPin )
         {
           pConPin -> AddRef ( );
-          oConPinned.AddTail ( pConPin );
+          oConPinned.push_back ( pConPin );
         }
       }
     }
@@ -2069,10 +2067,9 @@ CloseP2Pexpump ( )
     //        point.  ~P2PeerCon reclaims the four member OVERLAPPEDs it still owns,
     //        and no completion can name it any more because the port is drained.
     {
-      POSITION posPin = oConPinned.GetHeadPosition ( );
-      while ( posPin )
-        oConPinned.GetNext ( posPin ) -> Release ( );
-      oConPinned.RemoveAll ( );
+      for ( P2PeerCon *pConPin : oConPinned )
+        pConPin -> Release ( );
+      oConPinned.clear ( );
     }
 
     // Tidy up, P2PmsgPump table within P2PmsgPump
@@ -4003,7 +4000,7 @@ CloseP2PmsgHub ( )
     //      : It also makes the sweep's index walk trivial - nothing leaves the list
     //        while it runs - though that walk is left exactly as it was, because it
     //        is correct either way and is what runs on the paths this does not touch.
-    CList<P2PeerCon*> oConPinned;
+    std::vector<P2PeerCon*> oConPinned;    // a snapshot: std::vector since stage 8 of the MFC -> std substitution
     {
       for ( auto itConPin = pP2PmsgHub->m_oListP2PmsgCon.begin(); itConPin != pP2PmsgHub->m_oListP2PmsgCon.end(); )
       {
@@ -4011,7 +4008,7 @@ CloseP2PmsgHub ( )
         if ( pConPin )
         {
           pConPin -> AddRef ( );
-          oConPinned.AddTail ( pConPin );
+          oConPinned.push_back ( pConPin );
         }
       }
     }
@@ -4067,10 +4064,9 @@ CloseP2PmsgHub ( )
     //        point.  ~P2PeerCon reclaims the four member OVERLAPPEDs it still owns,
     //        and no completion can name it any more because the port is drained.
     {
-      POSITION posPin = oConPinned.GetHeadPosition ( );
-      while ( posPin )
-        oConPinned.GetNext ( posPin ) -> Release ( );
-      oConPinned.RemoveAll ( );
+      for ( P2PeerCon *pConPin : oConPinned )
+        pConPin -> Release ( );
+      oConPinned.clear ( );
     }
 
     // Tidy up, and
