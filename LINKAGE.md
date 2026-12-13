@@ -37,7 +37,7 @@ it. With the archive there is one copy **per linking module**:
 | `s_oCSectionP2PmsgHub` | `P2Pwin32.cpp` | hub manager table lock |
 | `s_oCSectionP2PmsgSink` | `P2Pwin32.cpp` | event-sink table lock |
 | `s_oCSectionP2Pevent` | `P2Pwin32.cpp` | event queue lock |
-| `g_oCListP2PeerConDmx`, `g_oCSectP2PeerConDmx` | `P2PeerConDmx.cpp` | the in-process Dmx connection list and its lock |
+| `g_vP2PeerConDmx`, `g_oCSectP2PeerConDmx` | `P2PeerConDmx.cpp` | the in-process Dmx connection list and its lock |
 | `g_pP2PeerEvents` | `P2PeerEvents.h` | the event dispatcher singleton |
 | `g_P2PeerMsgInstances` | `P2PeerMsg.h` | live-message instance counter |
 
@@ -51,7 +51,7 @@ disjoint copies.
   Module B enumerates its own table and does not see it. Routing between them fails with
   no error, because from each side the other peer simply does not exist.
 - **The Dmx in-process transport breaks.** It is built entirely on
-  `g_oCListP2PeerConDmx`; two lists means two disjoint in-process meshes.
+  `g_vP2PeerConDmx`; two lists means two disjoint in-process meshes.
 - **The locks stop protecting anything.** Two `CRITICAL_SECTION`s guarding what the
   developer believed was one structure is a data race, not mutual exclusion. It will
   present as rare, load-dependent corruption, not a clean failure.

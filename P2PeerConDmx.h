@@ -122,5 +122,4 @@ class Targetcore_EXT P2PeerConDmx : public P2PeerCon
       P2PeerConDmx    *m_pConThat;
       CString          m_sServiceName;
 };
-typedef CList<P2PeerConDmx*> CListP2PeerConDmx;
 

@@ -18,6 +18,7 @@
 //
 
 #pragma once
+#include <vector>   // P2Padomain::m_vDomains - before any header that defines new as DEBUG_NEW
 #include "Targetcore.h"
 
 //
@@ -302,7 +303,6 @@ class Targetcore_EXT P2Paddr
     private:
       CString  m_strP2Paddr;
 };
-typedef CList<P2Paddr*> CListP2Paddr;
 typedef const P2Paddr CP2Paddress;
 #define       strP2PaddrNULL L"\0"
 
@@ -318,6 +318,9 @@ class Targetcore_EXT P2Padomain
         P2Padomain ( );
         P2Padomain ( LPCTADDR strP2Padomain );
        ~P2Padomain ( );
+        // NOTES: Not copy-constructible, as when the match list was a CList;
+        //        assignment (below) is the one copy it has ever had
+        P2Padomain ( const P2Padomain& ) = delete;
 
       P2PaddrSTR
         Expand  ( LPCTADDR strP2Paddr, bool bSkip );
@@ -361,17 +364,17 @@ class Targetcore_EXT P2Padomain
     // Helpers
     private:
       void
-        RebuildDomains ( );   // (re)tokenise m_strDomain -> m_oCListDomains + m_bWildcard
+        RebuildDomains ( );   // (re)tokenise m_strDomain -> m_vDomains + m_bWildcard
 
     // Attributes
+    // NOTES: m_oPos and m_oCListP2Paddr went with the MFC -> std substitution;
+    //        nothing ever read either
     private:
       CStringADDR  m_strDomain;
       mutable
       P2Paddr      m_oP2PaddrWork;
-      POSITION     m_oPos;
-      CList<CStringADDR*>
-                   m_oCListDomains;
-      CListP2Paddr m_oCListP2Paddr;
+      std::vector<CStringADDR>
+                   m_vDomains;
       bool         m_bWildcard;
 };
 typedef const P2Padomain CP2Padomain;

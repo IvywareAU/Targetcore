@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <deque>    // m_oP2PeerMsgQue - before DEBUG_NEW, as P2PeerCon.h explains
+
 #ifndef NO_DEBUG_NEW
 #define new DEBUG_NEW
 #endif
@@ -44,6 +46,11 @@ class Targetcore_EXT P2PeerMsgQue
         P2PeerMsgQue ( HANDLE hNotnEvent );
       virtual
        ~P2PeerMsgQue ( );
+        // NOTES: Not copyable, as when the queue was a CList (and a copied
+        //        CRITICAL_SECTION is no lock at all)
+        P2PeerMsgQue ( const P2PeerMsgQue& ) = delete;
+      P2PeerMsgQue&
+        operator = ( const P2PeerMsgQue& ) = delete;
 
     // Operations
     public:
@@ -76,7 +83,7 @@ class Targetcore_EXT P2PeerMsgQue
       HANDLE           m_hNotnEvent;
       CRITICAL_SECTION m_oCSectionQue;
 
-      CListP2PeerMsg   m_oCListP2PeerMsg;
+      P2PeerMsgDeque   m_oP2PeerMsgQue;
 };
 
 

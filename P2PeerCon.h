@@ -29,6 +29,8 @@
 #include <memory>   // std::shared_ptr m_pxAccepted - same rule, and it matters more here:
                     // shared_ptr's control block IS an allocation, so a DEBUG_NEW rewritten
                     // into this header would allocate it against P2PeerCon.h's line numbers
+#include <deque>    // m_oMsgQue (P2PeerMsgDeque) - same rule
+#include <vector>   // P2Padomain's match list, in P2Peer.h below - same rule
 
 #ifndef NO_DEBUG_NEW
 #define new DEBUG_NEW
@@ -704,7 +706,7 @@ class Targetcore_EXT P2PeerCon : public P2PeerConPlc
       P2PeerTarget    *m_pP2PeerTarget;
     protected:
       CRITICAL_SECTION m_oCSectMsgQue;
-      CListP2PeerMsg   m_oCListMsgQue;
+      P2PeerMsgDeque   m_oMsgQue;
       P2Pevent        *m_pEvent;
       HANDLE           m_hFile;
       HANDLE           m_hFileCPort;

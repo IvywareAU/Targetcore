@@ -53,8 +53,9 @@ round, pin the CPUs, and finish with `compare.py`, which writes `results.md` and
 per case the median p50 over the runs, the spread of the per-run p50, the median p99, the delta
 (negative is better for times, positive for rates), and whether the spreads overlap.
 
-On Windows one bench binary runs against both sides' DLLs; the driver stops if the two sides'
-export lists differ. On Linux each side builds its own copy of the benches from the same source.
+Each side builds its own copy of the benches from the same source, against its own headers and
+libraries: Phase 3 changed exported class layouts (Targetcore) and one exported signature
+(Msgcore's `P3Pmsg_SplitRootPath`). On Windows the driver reports any export difference.
 
 ## Limits worth knowing
 

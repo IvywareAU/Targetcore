@@ -25,11 +25,15 @@
 #include "P2PeerioDmx.h"
 #include "P2Pwin32.h"
 #include <chrono>
+#include <algorithm>
+#include <vector>
 
 ///////////////////////////////////////////////////////////////////////
 //  Constructors and destructor
 
-CListP2PeerConDmx g_oCListP2PeerConDmx;
+//  The listening Dmx connections, in Listen() order (a CList until the MFC -> std
+//  substitution)
+std::vector<P2PeerConDmx*> g_vP2PeerConDmx;
 CRITICAL_SECTION  g_oCSectP2PeerConDmx;
 
 //  Initialised ONCE, at load, before anything can construct a connection.
@@ -91,7 +95,7 @@ P2PeerConDmx::P2PeerConDmx ( P2PaddrSTR pThisP2PaddrSTR
 
 //
 //  NOTES: Listen() registers `this` in the process-global
-//         g_oCListP2PeerConDmx (below) and NOTHING else ever takes it out --
+//         g_vP2PeerConDmx (below) and NOTHING else ever takes it out --
 //         not Drop(), not OnClose().  Deregistering has to happen HERE,
 //         because here is the only point at which this address stops being a
 //         valid P2PeerConDmx and becomes reusable memory.  Two things went
@@ -123,16 +127,9 @@ P2PeerConDmx::~P2PeerConDmx ( )
     // Deregistration
     {
       P2PsafeCS oSafeCS = g_oCSectP2PeerConDmx;
-      POSITION  pos     = g_oCListP2PeerConDmx.GetHeadPosition();
-      while ( pos )
-      {
-        POSITION posDrop = pos;
-        if ( g_oCListP2PeerConDmx.GetNext(pos) == this )
-        {
-          g_oCListP2PeerConDmx.RemoveAt ( posDrop );
-          break;                          // Listen()'s guard keeps it unique
-        }
-      }
+      auto it = std::find ( g_vP2PeerConDmx.begin(), g_vP2PeerConDmx.end(), this );
+      if ( it != g_vP2PeerConDmx.end() )  // Listen()'s guard keeps it unique
+        g_vP2PeerConDmx.erase ( it );
     }
 }
 
@@ -566,7 +563,7 @@ P2PeerConDmx::Listen ( )
 
     // To be sure, to be sure
     // NOTES: Single entries only.  Scope the g_oCSectP2PeerConDmx lock to JUST
-    //        the g_oCListP2PeerConDmx mutation below: it must NOT still be held
+    //        the g_vP2PeerConDmx mutation below: it must NOT still be held
     //        across the PostP2Pmsg() that follows, which takes the pump-registry
     //        lock (s_oCSectionP2PmsgPump).  That nesting is one arm of an AB-BA
     //        lock-order inversion with CloseP2PmsgHub's teardown sweep
@@ -575,17 +572,14 @@ P2PeerConDmx::Listen ( )
     //        removes the transport-lock -> pump-lock edge and breaks the cycle.
     {
       P2PsafeCS oSafeCS = g_oCSectP2PeerConDmx;
-      POSITION   pos    = g_oCListP2PeerConDmx.GetHeadPosition();
-      while ( pos )
-      {
-        if ( g_oCListP2PeerConDmx.GetNext(pos) == this )
+      if ( std::find ( g_vP2PeerConDmx.begin(), g_vP2PeerConDmx.end(), this )
+                                                != g_vP2PeerConDmx.end() )
           EVERR->Module (L"%hs(%s)", __FUNCTION__
                         , GetP2Paddress().c_wstr() )
                ->Message("Duplicate listen attempted on single connection"
                          "ADVICE\t: Bug(SNHappen)" )
                ->Throw();
-      }
-      g_oCListP2PeerConDmx.AddTail ( this );
+      g_vP2PeerConDmx.push_back ( this );
     }
 
     // On_P2PeerCon_LISTEN() notification
@@ -621,7 +615,7 @@ P2PeerConDmx::Accept ( )
     // Check and initiate wait for client connection, under the transport lock
     // NOTES: Must be a non-pended operation
     //      : UNDER g_oCSectP2PeerConDmx, because Listen() has already put this
-    //        service in g_oCListP2PeerConDmx, and from that moment a client's
+    //        service in g_vP2PeerConDmx, and from that moment a client's
     //        Connect() on ANOTHER pump reads m_pConThat, m_pOVERLAPPEDaccept and
     //        the OVERLAPPED's fields under that lock and writes them back.  This
     //        thread read and created them with no lock: TSan, 3.4.1, four
@@ -688,7 +682,7 @@ P2PeerConDmx::OnAccept ( )
     //        something to DETACH, which is why this is longer than the Wsa
     //        and pipe refusals put together.  Wsa is asked before it adopts
     //        the socket.  Here the CLIENT does the latching: Connect() walks
-    //        g_oCListP2PeerConDmx for a SERVICE whose m_sServiceName matches,
+    //        g_vP2PeerConDmx for a SERVICE whose m_sServiceName matches,
     //        writes BOTH back-pointers itself, and only then posts this
     //        object's accept OVERLAPPED (:788-813).  So by the time this runs
     //        the client is already attached, and a refusal that just returned
@@ -908,15 +902,13 @@ TOP:if ( !ConThat() )
       SwitchToThread ( );
       P2PeerConDmx *pCon    = 0;
       P2PsafeCS     oSafeCS = g_oCSectP2PeerConDmx;
-      POSITION       pos    = g_oCListP2PeerConDmx.GetHeadPosition();
-      while ( pos )
-      {
-        pCon = g_oCListP2PeerConDmx.GetNext ( pos );
-        if ( pCon->m_eP2PeerConMode == P2PeerCon_SERVICE &&
-             pCon->m_sServiceName   == m_sServiceName       )
-            break;
-        pCon = 0;
-      }
+      for ( P2PeerConDmx *pEach : g_vP2PeerConDmx )
+        if ( pEach->m_eP2PeerConMode == P2PeerCon_SERVICE &&
+             pEach->m_sServiceName   == m_sServiceName       )
+        {
+          pCon = pEach;
+          break;
+        }
 
       // Accepted connection
       // NOTES: Base class uses m_hFileCPort as state flag

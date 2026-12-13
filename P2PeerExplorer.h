@@ -20,6 +20,7 @@
 //         
 #pragma once
 
+#include <list>     // the registration lists - before any header that defines new as DEBUG_NEW
 #include "P2PeerHub.h"
 
 #define P2PeerExpump_EOD
@@ -32,23 +33,21 @@ typedef struct
 {
     CStringADDR  strClient;            // Registered client address
 } SP2PexpRegHub;
-typedef CList<SP2PexpRegHub> CListRegHubs;
+typedef std::list<SP2PexpRegHub> ListRegHubs;
 
 typedef struct _SP2PexpRegPmp
 {
     CStringADDR  strClient;            // Registered client address
     P2PumpID     nPumpID{0u};          // Pump identification
 } SP2PexpRegPmp;
-typedef CList<SP2PexpRegPmp> CListRegPmps;
+typedef std::list<SP2PexpRegPmp> ListRegPmps;
 
 typedef struct _SP2PexpRegCon
 {
     CStringADDR  strClient;            // Registered client address
     P2PconID       nConID{0u};         // Connection identification
 } SP2PexpRegCon;
-typedef CList<SP2PexpRegCon> CListRegCons;
-
-typedef CMap<CStringADDR,CStringADDR&,CStringADDR,CStringADDR&> CMapADDR2ADDR;
+typedef std::list<SP2PexpRegCon> ListRegCons;
 
 //
 //  P2PeerExplorer base class
@@ -66,6 +65,10 @@ class Targetcore_EXT P2PeerExplorer : public P2PeerTarget
         P2PeerExplorer ( P2PeerHub *pHub );
       virtual
        ~P2PeerExplorer ( );
+        // NOTES: Not copyable, as when the registration lists were CLists
+        P2PeerExplorer ( const P2PeerExplorer& ) = delete;
+      P2PeerExplorer&
+        operator = ( const P2PeerExplorer& ) = delete;
 
       static P2PeerExpump*
         DynamicCreate ( P2PeerHub *pHub
@@ -144,9 +147,11 @@ class Targetcore_EXT P2PeerExplorer : public P2PeerTarget
       //  must NOT close what it is handed.
       HANDLE            m_hExpumpThread;
       CRITICAL_SECTION  m_oCSectionExpump;
-      CListRegHubs      m_oCListRegHubs;
-      CListRegCons      m_oCListRegCons;
-      CListRegPmps      m_oCListRegPmps;
+      //  std::list, as the CLists were: a walk below posts messages, and a
+      //  list's iterators survive an insertion made meanwhile
+      ListRegHubs       m_oListRegHubs;
+      ListRegCons       m_oListRegCons;
+      ListRegPmps       m_oListRegPmps;
 
     // P2PeerCon_MAP handlers
     // NOTES: Placemarker for map.  Default set of handlers reside

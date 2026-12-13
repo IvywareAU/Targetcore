@@ -158,100 +158,62 @@ P2PeerExpump::DynamicCreate ( P2PeerHub *pHub
     return dynamic_cast<P2PeerExpump *>(pHub->GetP2PeerExpump());
 }
 
-void
-CMapStringToString_SetAtNC ( CMapADDR2ADDR *pCMap, P2PaddrSTR lpszSource )
-{
-    UNREFERENCED_PARAMETER(pCMap);
-    CStringADDR strSource = lpszSource;
-    CStringADDR strSOURCE = lpszSource;
-                strSOURCE.MakeUpper ( );
-    // NOTE: intended body is pCMap->SetAt(strSOURCE, strSource); it does not
-    //       compile because CMapADDR2ADDR (CMap<CStringADDR,...>) has no
-    //       HashKey<CStringADDR> specialisation. Left disabled until the map
-    //       type provides one. No callers exist today.
-    ASSERT(0);//pCMap -> SetAt ( strSOURCE, strSource );
-}
-BOOL
-CMapStringToString_RemoveKeyNC ( CMapADDR2ADDR *pCMap, P2PaddrSTR lpszSource )
-{
-    UNREFERENCED_PARAMETER(pCMap);
-    CStringADDR strSOURCE = lpszSource;
-                strSOURCE.MakeUpper ( );
-    // NOTE: see CMapStringToString_SetAtNC - blocked on a missing
-    //       HashKey<CStringADDR> specialisation; no callers exist today.
-    ASSERT(0);return FALSE;//return pCMap -> RemoveKey ( strSOURCE );
-}
-
-void
-CListRegHubs_Insert ( CListRegHubs& oCListRegHubs
+//  NOTES: CMapStringToString_SetAtNC/_RemoveKeyNC and their CMapADDR2ADDR map
+//         type went with the MFC -> std substitution.  Neither ever had a
+//         body (each was ASSERT(0)) or a caller
+//
+static void
+ListRegHubs_Insert ( ListRegHubs& oListRegHubs
                     , const CStringADDR& strSource )
 {
     SP2PexpRegHub oRegHub;
     oRegHub.strClient = strSource;
-    oCListRegHubs.AddTail ( oRegHub );
+    oListRegHubs.push_back ( oRegHub );
 }
-void
-CListRegHubs_Remove ( CListRegHubs& oCListRegHubs
-                    , const CStringADDR& strSource )
+static void
+ListRegHubs_Remove ( ListRegHubs& oListRegHubs
+                   , const CStringADDR& strSource )
 {
-    POSITION pos = oCListRegHubs.GetHeadPosition();
-    while ( pos )
-    {
-      POSITION posDrop = pos;
-      SP2PexpRegHub& oRegHub = oCListRegHubs.GetNext ( pos );
-      if ( strSource.CompareNoCase(oRegHub.strClient) == 0 )
-        oCListRegHubs.RemoveAt ( posDrop );
-    }
+    oListRegHubs.remove_if ( [&] ( const SP2PexpRegHub& oRegHub )
+      { return strSource.CompareNoCase(oRegHub.strClient) == 0; } );
 }
 
-void
-CListRegPmps_Insert ( CListRegPmps& oCListRegPmps
+static void
+ListRegPmps_Insert ( ListRegPmps& oListRegPmps
                     , const CStringADDR& strSource, P2PumpID nPumpID )
 {
     SP2PexpRegPmp oRegPmp;
     oRegPmp.nPumpID   = nPumpID;
     oRegPmp.strClient = strSource;
-    oCListRegPmps.AddTail ( oRegPmp );
+    oListRegPmps.push_back ( oRegPmp );
 }
-void
-CListRegPmps_Remove ( CListRegPmps& oCListRegPmps
-                    , const CStringADDR& strSource, P2PumpID nPumpID )
+static void
+ListRegPmps_Remove ( ListRegPmps& oListRegPmps
+                   , const CStringADDR& strSource, P2PumpID nPumpID )
 {
-    POSITION pos = oCListRegPmps.GetHeadPosition();
-    while ( pos )
-    {
-      POSITION posDrop = pos;
-      SP2PexpRegPmp& oRegPmp = oCListRegPmps.GetNext ( pos );
-      if ( ( nPumpID == 0               ||
-             nPumpID == oRegPmp.nPumpID    ) &&
-             strSource.CompareNoCase(oRegPmp.strClient) == 0 )
-        oCListRegPmps.RemoveAt ( posDrop );
-    }
+    oListRegPmps.remove_if ( [&] ( const SP2PexpRegPmp& oRegPmp )
+      { return ( nPumpID == 0               ||
+                 nPumpID == oRegPmp.nPumpID    ) &&
+                 strSource.CompareNoCase(oRegPmp.strClient) == 0; } );
 }
 
-void
-CListRegCons_Insert ( CListRegCons& oCListRegCons
+static void
+ListRegCons_Insert ( ListRegCons& oListRegCons
                     , const CStringADDR& strSource, P2PconID nConID )
 {
     SP2PexpRegCon oRegCon;
     oRegCon.nConID    = nConID;
     oRegCon.strClient = strSource;
-    oCListRegCons.AddTail ( oRegCon );
+    oListRegCons.push_back ( oRegCon );
 }
-void
-CListRegCons_Remove ( CListRegCons& oCListRegCons
-                    , const CStringADDR& strSource, P2PconID nConID )
+static void
+ListRegCons_Remove ( ListRegCons& oListRegCons
+                   , const CStringADDR& strSource, P2PconID nConID )
 {
-    POSITION pos = oCListRegCons.GetHeadPosition();
-    while ( pos )
-    {
-      POSITION posDrop = pos;
-      SP2PexpRegCon& oRegCon = oCListRegCons.GetNext ( pos );
-      if ( ( nConID == 0              ||
-             nConID == oRegCon.nConID    ) &&
-             strSource.CompareNoCase(oRegCon.strClient) == 0 )
-        oCListRegCons.RemoveAt ( posDrop );
-    }
+    oListRegCons.remove_if ( [&] ( const SP2PexpRegCon& oRegCon )
+      { return ( nConID == 0              ||
+                 nConID == oRegCon.nConID    ) &&
+                 strSource.CompareNoCase(oRegCon.strClient) == 0; } );
 }
 
 //
@@ -291,46 +253,28 @@ P2PexpReg_BindSource ( P2PeerExplorer *pExplorer, P2PaddrSTR strSource )
 
 //
 //  Removes every registration routable through the passed P2Paddr
-//  NOTES: The exact-match CListReg*_Remove() helpers above release the slot's own
+//  NOTES: The exact-match ListReg*_Remove() helpers above release the slot's own
 //         entry only.  A connection dropping takes its whole sub-tree with it -
 //         nothing under CEX.XC0 can outlive CEX.XC0, and the registry has no other
 //         eviction path, so an entry missed here is permanent (SECURITY_REVIEW M2)
 //
 static void
-CListRegHubs_RemoveRable ( CListRegHubs& oCListRegHubs, const P2Paddr& oP2Paddr )
+ListRegHubs_RemoveRable ( ListRegHubs& oListRegHubs, const P2Paddr& oP2Paddr )
 {
-    POSITION pos = oCListRegHubs.GetHeadPosition();
-    while ( pos )
-    {
-      POSITION posDrop = pos;
-      SP2PexpRegHub& oRegHub = oCListRegHubs.GetNext ( pos );
-      if ( oP2Paddr.IsRable(oRegHub.strClient.GetString()) )
-        oCListRegHubs.RemoveAt ( posDrop );
-    }
+    oListRegHubs.remove_if ( [&] ( const SP2PexpRegHub& oRegHub )
+      { return oP2Paddr.IsRable(oRegHub.strClient.GetString()); } );
 }
 static void
-CListRegCons_RemoveRable ( CListRegCons& oCListRegCons, const P2Paddr& oP2Paddr )
+ListRegCons_RemoveRable ( ListRegCons& oListRegCons, const P2Paddr& oP2Paddr )
 {
-    POSITION pos = oCListRegCons.GetHeadPosition();
-    while ( pos )
-    {
-      POSITION posDrop = pos;
-      SP2PexpRegCon& oRegCon = oCListRegCons.GetNext ( pos );
-      if ( oP2Paddr.IsRable(oRegCon.strClient.GetString()) )
-        oCListRegCons.RemoveAt ( posDrop );
-    }
+    oListRegCons.remove_if ( [&] ( const SP2PexpRegCon& oRegCon )
+      { return oP2Paddr.IsRable(oRegCon.strClient.GetString()); } );
 }
 static void
-CListRegPmps_RemoveRable ( CListRegPmps& oCListRegPmps, const P2Paddr& oP2Paddr )
+ListRegPmps_RemoveRable ( ListRegPmps& oListRegPmps, const P2Paddr& oP2Paddr )
 {
-    POSITION pos = oCListRegPmps.GetHeadPosition();
-    while ( pos )
-    {
-      POSITION posDrop = pos;
-      SP2PexpRegPmp& oRegPmp = oCListRegPmps.GetNext ( pos );
-      if ( oP2Paddr.IsRable(oRegPmp.strClient.GetString()) )
-        oCListRegPmps.RemoveAt ( posDrop );
-    }
+    oListRegPmps.remove_if ( [&] ( const SP2PexpRegPmp& oRegPmp )
+      { return oP2Paddr.IsRable(oRegPmp.strClient.GetString()); } );
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -1434,9 +1378,9 @@ P2PeerExplorer::On_XCidConClose ( P2PeerCon *pCon )
       // NOTES: By PREFIX, not by exact address.  The slot is going away, so
       //        every address routable through it goes with it - an entry left
       //        behind here is never evicted by anything (SECURITY_REVIEW M2)
-      CListRegHubs_RemoveRable ( m_oCListRegHubs, oP2PaddrCon );
-      CListRegCons_RemoveRable ( m_oCListRegCons, oP2PaddrCon );
-      CListRegPmps_RemoveRable ( m_oCListRegPmps, oP2PaddrCon );
+      ListRegHubs_RemoveRable ( m_oListRegHubs, oP2PaddrCon );
+      ListRegCons_RemoveRable ( m_oListRegCons, oP2PaddrCon );
+      ListRegPmps_RemoveRable ( m_oListRegPmps, oP2PaddrCon );
     }
 
     // Handle unknown connection
@@ -1511,8 +1455,8 @@ P2PeerExplorer::On_P2PexpCtrl ( P2PeerMsg *pMsg )
         if ( pMsg->r_datn().Exists(L"RHub") )
         {
           //ASSERT(m_nExpumpID==oCurs.r_field().c_uint());
-          CListRegHubs_Remove ( m_oCListRegHubs, strSource );
-          CListRegHubs_Insert ( m_oCListRegHubs, strSource );
+          ListRegHubs_Remove ( m_oListRegHubs, strSource );
+          ListRegHubs_Insert ( m_oListRegHubs, strSource );
           bool bDsc = false;
           if ( pMsg->r_datn().SelectItem(L"RHub").r_Attr().Exists(L"Dsc") )
             bDsc = true;
@@ -1536,8 +1480,8 @@ P2PeerExplorer::On_P2PexpCtrl ( P2PeerMsg *pMsg )
         // Format: DHub     - Base de-register hub command
         if ( pMsg->r_datn().Exists(L"DHub") )
         {
-          CListRegHubs_Remove ( m_oCListRegHubs, strSource );
-          if ( m_oCListRegHubs.GetCount() <= 0 )
+          ListRegHubs_Remove ( m_oListRegHubs, strSource );
+          if ( m_oListRegHubs.empty() )
             RegisterP2Pexpump ( P2PmsgExp_HUB, FALSE );
           continue;
         }
@@ -1556,8 +1500,8 @@ P2PeerExplorer::On_P2PexpCtrl ( P2PeerMsg *pMsg )
           if ( pMsg->r_datn().SelectItem(L"RPmp").r_Attr().Exists(L"ID") )
             nPumpID = pMsg->r_datn().SelectItem(L"RPmp").r_Attr().SelectItem(L"ID").c_int();
 
-          CListRegPmps_Remove ( m_oCListRegPmps, strSource, nPumpID );
-          CListRegPmps_Insert ( m_oCListRegPmps, strSource, nPumpID );
+          ListRegPmps_Remove ( m_oListRegPmps, strSource, nPumpID );
+          ListRegPmps_Insert ( m_oListRegPmps, strSource, nPumpID );
 
           QueryP2PmsgExp_Pmp ( nPumpID, strSource, bDsc );
           RegisterP2Pexpump ( P2PmsgExp_PMP, TRUE );
@@ -1591,9 +1535,9 @@ P2PeerExplorer::On_P2PexpCtrl ( P2PeerMsg *pMsg )
           if ( pMsg->r_datn().SelectItem(L"DPmp").r_Attr().Exists(L"ID") )
             nPumpID = pMsg->r_datn().SelectItem(L"DPmp").r_Attr().SelectItem(L"ID").c_int();
 
-          CListRegPmps_Remove ( m_oCListRegPmps, strSource, nPumpID );
+          ListRegPmps_Remove ( m_oListRegPmps, strSource, nPumpID );
           
-          if ( m_oCListRegPmps.GetCount() <= 0 )
+          if ( m_oListRegPmps.empty() )
             RegisterP2Pexpump ( P2PmsgExp_PMP, FALSE );
           continue;
         }
@@ -1612,8 +1556,8 @@ P2PeerExplorer::On_P2PexpCtrl ( P2PeerMsg *pMsg )
           if ( pMsg->r_datn().SelectItem(L"RCon").r_Attr().Exists(L"ID") )
             nP2PconID = pMsg->r_datn().SelectItem(L"RCon").r_Attr().SelectItem(L"ID").c_int();
 
-          CListRegCons_Remove ( m_oCListRegCons, strSource, nP2PconID );
-          CListRegCons_Insert ( m_oCListRegCons, strSource, nP2PconID );
+          ListRegCons_Remove ( m_oListRegCons, strSource, nP2PconID );
+          ListRegCons_Insert ( m_oListRegCons, strSource, nP2PconID );
 
           QueryP2PmsgExp_Con ( nP2PconID, strSource, bDsc );
           RegisterP2Pexpump ( P2PmsgExp_CON, TRUE );
@@ -1647,9 +1591,9 @@ P2PeerExplorer::On_P2PexpCtrl ( P2PeerMsg *pMsg )
           if ( pMsg->r_datn().SelectItem(L"DCon").r_Attr().Exists(L"ID") )
             nP2PconID = pMsg->r_datn().SelectItem(L"DCon").r_Attr().SelectItem(L"ID").c_int();
 
-          CListRegCons_Remove ( m_oCListRegCons, strSource, nP2PconID );
+          ListRegCons_Remove ( m_oListRegCons, strSource, nP2PconID );
           
-          if ( m_oCListRegCons.GetCount() <= 0 )
+          if ( m_oListRegCons.empty() )
             RegisterP2Pexpump ( P2PmsgExp_CON, FALSE );
           continue;
         }
@@ -1707,15 +1651,14 @@ P2PeerExplorer::On_P2PmsgExp_Hub ( P2PeerMsg *pMsg )
     // NOTES: Any reflected P2PeerMsg will cause destination to be
     //        deregistered
     //      : Notification is redirected as is
-    POSITION pos = m_oCListRegHubs.GetHeadPosition();
-    while ( pos )
+    for ( auto it = m_oListRegHubs.begin(); it != m_oListRegHubs.end(); )
     {
-      SP2PexpRegHub& oRegHub = m_oCListRegHubs.GetNext ( pos );
+      SP2PexpRegHub& oRegHub = *it++;
       PostP2PeerMsg ( pMsg->RedirectFactory(oRegHub.strClient) );
     }
 
     // Tidy up and
-    if ( m_oCListRegHubs.GetCount() <= 0 )
+    if ( m_oListRegHubs.empty() )
       RegisterP2Pexpump ( P2PmsgExp_HUB, FALSE );
     return msgHANDLED;
 }
@@ -1754,10 +1697,9 @@ P2PeerExplorer::On_P2PmsgExp_Pmp ( P2PeerMsg *pMsg )
     // NOTES: Any reflected P2PeerMsg will cause destination to be
     //        deregistered
     //      : Notification is redirected as is
-    POSITION pos = m_oCListRegPmps.GetHeadPosition();
-    while ( pos )
+    for ( auto it = m_oListRegPmps.begin(); it != m_oListRegPmps.end(); )
     {
-      SP2PexpRegPmp& oRegPmp = m_oCListRegPmps.GetNext ( pos );
+      SP2PexpRegPmp& oRegPmp = *it++;
       if ( oRegPmp.nPumpID            &&
            oRegPmp.nPumpID != nPumpID    )
         continue;
@@ -1765,7 +1707,7 @@ P2PeerExplorer::On_P2PmsgExp_Pmp ( P2PeerMsg *pMsg )
     }
 
     // Tidy up and
-    if ( m_oCListRegPmps.GetCount() <= 0 )
+    if ( m_oListRegPmps.empty() )
       RegisterP2Pexpump ( P2PmsgExp_PMP, FALSE );
     return msgHANDLED;
 }
@@ -1804,10 +1746,9 @@ P2PeerExplorer::On_P2PmsgExp_Con ( P2PeerMsg *pMsg )
     // NOTES: Any reflected P2PeerMsg will cause destination to be
     //        deregistered
     //      : Notification is redirected as is
-    POSITION pos = m_oCListRegCons.GetHeadPosition();
-    while ( pos )
+    for ( auto it = m_oListRegCons.begin(); it != m_oListRegCons.end(); )
     {
-      SP2PexpRegCon& oRegCon = m_oCListRegCons.GetNext ( pos );
+      SP2PexpRegCon& oRegCon = *it++;
       if ( oRegCon.nConID           &&
            oRegCon.nConID != nConID    )
         continue;
@@ -1815,7 +1756,7 @@ P2PeerExplorer::On_P2PmsgExp_Con ( P2PeerMsg *pMsg )
     }
 
     // Tidy up and
-    if ( m_oCListRegCons.GetCount() <= 0 )
+    if ( m_oListRegCons.empty() )
       RegisterP2Pexpump ( P2PmsgExp_CON, FALSE );
     return msgHANDLED;
 }
@@ -1843,18 +1784,18 @@ P2PeerExplorer::On_P2PmsgExp_CATCH ( P2PeerMsg *pMsg )
                 strDESTIN.MakeUpper();
 
     // P2PeerHub's
-    CListRegHubs_Remove ( m_oCListRegHubs, strDESTIN );
-    if ( m_oCListRegHubs.GetCount() <= 0 )
+    ListRegHubs_Remove ( m_oListRegHubs, strDESTIN );
+    if ( m_oListRegHubs.empty() )
       RegisterP2Pexpump ( P2PmsgExp_HUB, FALSE );
 
     // P2PmsgPump's
-    CListRegPmps_Remove ( m_oCListRegPmps, strDESTIN, 0 );
-    if ( m_oCListRegPmps.GetCount() <= 0 )
+    ListRegPmps_Remove ( m_oListRegPmps, strDESTIN, 0 );
+    if ( m_oListRegPmps.empty() )
       RegisterP2Pexpump ( P2PmsgExp_PMP, FALSE );
 
     // P2PeerCon's
-    CListRegCons_Remove ( m_oCListRegCons, strDESTIN, 0 );
-    if ( m_oCListRegCons.GetCount() <= 0 )
+    ListRegCons_Remove ( m_oListRegCons, strDESTIN, 0 );
+    if ( m_oListRegCons.empty() )
       RegisterP2Pexpump ( P2PmsgExp_CON, FALSE );
 
     // Tidy up and

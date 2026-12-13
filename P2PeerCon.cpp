@@ -28,6 +28,7 @@
 
 #include <map>                 // P2PeerConSourceTally
 #include <mutex>               // ThatAddrLock
+#include <algorithm>           // std::find_if on the message queue
 
 std::mutex& ThatAddrLock ( const P2PeerCon* pCon );   // with CopyP2Paddress()
 
@@ -1710,7 +1711,7 @@ P2PeerCon::ReleaseLoginHold ( )
     // no-op on a connection with nothing queued or a send in flight
     {
       P2PsafeCS oSafeCS = m_oCSectMsgQue;
-      if ( m_oCListMsgQue.GetCount() > 0 &&
+      if ( !m_oMsgQue.empty()            &&
            m_pP2PeerMsgSend == 0         &&
            m_pOVERLAPPEDsend             &&
           !m_pOVERLAPPEDsend->bQueued       )
@@ -2205,9 +2206,9 @@ P2PeerCon::PostP2PeerMsg ( P2PeerMsg *pMsg )
 
     // Optimise - no entries, or not more urgent than the last entry
     // NOTES: The common case: everything at P2PeerPriNormal
-    if ( m_oCListMsgQue.GetCount() <= 0                 ||
-         m_oCListMsgQue.GetTail()->Priority() <= nP2Pri    )
-      m_oCListMsgQue.AddTail ( pMsg );
+    if ( m_oMsgQue.empty()                        ||
+         m_oMsgQue.back()->Priority() <= nP2Pri      )
+      m_oMsgQue.push_back ( pMsg );
 
     // Sorted: a lower value is more urgent, the head leaves first
     // NOTES: After the last entry, walking back from the tail, that is not
@@ -2222,22 +2223,12 @@ P2PeerCon::PostP2PeerMsg ( P2PeerMsg *pMsg )
     //        unsorted from then on, misplacing later inserts too
     else
     {
-      POSITION pos      = m_oCListMsgQue.GetTailPosition();
-      POSITION posAfter = 0;
-      while ( pos )
-      {
-        POSITION   posThis = pos;
-        P2PeerMsg *pQueued = m_oCListMsgQue.GetPrev ( pos );
-        if ( pQueued->Priority() <= nP2Pri || IsHandshakeP2PeerMsg ( pQueued ) )
-        {
-          posAfter = posThis;
-          break;
-        }
-      }
-      if ( posAfter )
-        m_oCListMsgQue.InsertAfter ( posAfter, pMsg );
-      else
-        m_oCListMsgQue.AddHead ( pMsg );
+      auto it = m_oMsgQue.end();
+      while ( it != m_oMsgQue.begin() &&
+              (*(it - 1))->Priority() > nP2Pri &&
+              !IsHandshakeP2PeerMsg ( *(it - 1) ) )
+        --it;
+      m_oMsgQue.insert ( it, pMsg );
     }
 
     // Wakeup
@@ -2250,6 +2241,15 @@ P2PeerCon::PostP2PeerMsg ( P2PeerMsg *pMsg )
 
     // Tidy up and
     return (P2PeerMsg *)0;
+}
+
+//  The head of a connection's message queue, taken off it (CList's RemoveHead)
+static P2PeerMsg*
+PopHeadP2PeerMsg ( P2PeerMsgDeque& rQue )
+{
+    P2PeerMsg *pMsg = rQue.front();
+    rQue.pop_front ( );
+    return pMsg;
 }
 
 //  Handshake traffic: the messages a connection exchanges to log in and agree
@@ -2295,19 +2295,9 @@ P2PeerCon::PostHandshakeP2PeerMsg ( P2PeerMsg *pMsg )
     ASSERT(m_eP2PeerConMode!=P2PeerCon_SERVICE);
 
     // After the last handshake at the head, before everything else
-    POSITION posAfter = 0;
-    POSITION pos      = m_oCListMsgQue.GetHeadPosition ( );
-    while ( pos )
-    {
-      POSITION posThis = pos;
-      if ( !IsHandshakeP2PeerMsg ( m_oCListMsgQue.GetNext ( pos ) ) )
-        break;
-      posAfter = posThis;
-    }
-    if ( posAfter )
-      m_oCListMsgQue.InsertAfter ( posAfter, pMsg );
-    else
-      m_oCListMsgQue.AddHead ( pMsg );
+    m_oMsgQue.insert ( std::find_if_not ( m_oMsgQue.begin(), m_oMsgQue.end()
+                                        , IsHandshakeP2PeerMsg )
+                     , pMsg );
 
     // Wakeup
     // NOTES: As PostP2PeerMsg()
@@ -2347,21 +2337,18 @@ P2PeerCon::GetSendableP2PeerMsg ( bool& bHeld )
 {
     bHeld = false;
     P2PsafeCS oSafeCS = m_oCSectMsgQue;
-    if ( m_oCListMsgQue.GetCount() <= 0 )
+    if ( m_oMsgQue.empty() )
       return 0;
     if ( m_eP2PeerConMode != P2PeerCon_CLIENT || HasState ( ConState_Login ) )
-      return m_oCListMsgQue.RemoveHead();
+      return PopHeadP2PeerMsg ( m_oMsgQue );
 
-    POSITION pos = m_oCListMsgQue.GetHeadPosition ( );
-    while ( pos )
+    auto it = std::find_if ( m_oMsgQue.begin(), m_oMsgQue.end()
+                           , IsHandshakeP2PeerMsg );
+    if ( it != m_oMsgQue.end() )
     {
-      POSITION posThis = pos;
-      P2PeerMsg *pMsg = m_oCListMsgQue.GetNext ( pos );
-      if ( IsHandshakeP2PeerMsg ( pMsg ) )
-      {
-        m_oCListMsgQue.RemoveAt ( posThis );
-        return pMsg;
-      }
+      P2PeerMsg *pMsg = *it;
+      m_oMsgQue.erase ( it );
+      return pMsg;
     }
     bHeld = true;
     return 0;
@@ -2383,9 +2370,9 @@ P2PeerCon::GetP2PeerMsg ( )
 {
     // Isolation and retrieval
     P2PsafeCS oSafeCS = m_oCSectMsgQue;
-    if ( m_oCListMsgQue.GetCount() <= 0 )
+    if ( m_oMsgQue.empty() )
       return 0;
-    return m_oCListMsgQue.RemoveHead();
+    return PopHeadP2PeerMsg ( m_oMsgQue );
 }
 
 //
@@ -2396,8 +2383,8 @@ P2PeerCon::FlushP2PeerMsg ( )
 {
     // Isolation and garbage collection
     P2PsafeCS oSafeCS = m_oCSectMsgQue;
-    while ( m_oCListMsgQue.GetCount() > 0 )
-      delete m_oCListMsgQue.RemoveHead();
+    while ( !m_oMsgQue.empty() )
+      delete PopHeadP2PeerMsg ( m_oMsgQue );
 }
 
 //
@@ -2409,7 +2396,7 @@ INT_PTR
 P2PeerCon::GetP2PeerMsgCount ( )
 {
     // Delegate
-    return m_oCListMsgQue.GetCount();
+    return (INT_PTR)m_oMsgQue.size();
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -5543,7 +5530,7 @@ P2PeerCon::OnClose ( )
     // Reflect all internally queued messages as undeliverable
     // NOTES: Handle any buffered P2PeerMsg's first.
     while ( m_pP2PeerMsgSend              ||
-            m_oCListMsgQue.GetCount() > 0    )
+           !m_oMsgQue.empty()                )
     {
       // Isolate undeliverable P2PeerMsg
       P2PeerMsgSP spP2PeerMsg;
@@ -5635,7 +5622,7 @@ P2PeerCon::OnShutdown ( )
     // Reflect all internally queued messages as undeliverable
     // NOTES: Handle any buffered P2PeerMsg's first.
     while ( m_pP2PeerMsgSend              ||
-            m_oCListMsgQue.GetCount() > 0    )
+           !m_oMsgQue.empty()                )
     {
       // Isolate undeliverable P2PeerMsg
       P2PeerMsgSP spP2PeerMsg;

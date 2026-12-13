@@ -24,6 +24,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>    // P2PeerMsgDeque
 
 #include "P2Peer.h"
 #include "Msgexception.h"
@@ -524,7 +525,7 @@ class Targetcore_EXT P2PeerMsg : public P3PmsgBSTR
         InitNetAddr ( P2PaddrSTR strSource, P2PaddrSTR strDestin );
 };
 typedef P2PSafePtr<P2PeerMsg> P2PeerMsgSP;
-typedef CList<P2PeerMsg*> CListP2PeerMsg;
+typedef std::deque<P2PeerMsg*> P2PeerMsgDeque;   // was CList<P2PeerMsg*> CListP2PeerMsg
 extern  Targetcore_EXT std::atomic<UINT> g_P2PeerMsgInstances;  // ++/-- across pump threads - atomic (TSan Risk #3)
 
 ///////////////////////////////////////////////////////////////////////

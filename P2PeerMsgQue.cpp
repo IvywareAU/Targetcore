@@ -85,31 +85,21 @@ P2PeerMsgQue::Append ( P2PeerMsg *pMsg )
     // Observe priority
 ASSERT(::AfxIsValidAddress(pMsg,sizeof(P2PeerMsg)));
 //ASSERT(pMsg->Type());//DELETE-ME
-    // NOTES: Was GetCount() > 1, which appended behind a single queued
-    //        message whatever the priority
-    if ( m_oCListP2PeerMsg.GetCount() > 0 )
+    // NOTES: After the last entry, walking back from the tail, whose priority
+    //        is not above pMsg's - at the head when there is none
+    //      : Was size() > 1, which appended behind a single queued message
+    //        whatever the priority
+    if ( !m_oP2PeerMsgQue.empty() )
     {
-      POSITION pos = m_oCListP2PeerMsg.GetTailPosition();
-
-      while ( pos )
-      {
-        if ( m_oCListP2PeerMsg.GetAt(pos)->Priority()
-                                  > pMsg->Priority() )
-        {
-          m_oCListP2PeerMsg.GetPrev (pos);
-          continue;
-        }
-        m_oCListP2PeerMsg.InsertAfter ( pos, pMsg );
-        pMsg = 0;
-        break;
-      };
-
-      if ( pMsg )
-        m_oCListP2PeerMsg.AddHead ( pMsg );
+      auto it = m_oP2PeerMsgQue.end();
+      while ( it != m_oP2PeerMsgQue.begin() &&
+              (*(it - 1))->Priority() > pMsg->Priority() )
+        --it;
+      m_oP2PeerMsgQue.insert ( it, pMsg );
       pMsg = 0;
     }
     else
-      m_oCListP2PeerMsg.AddTail ( pMsg );
+      m_oP2PeerMsgQue.push_back ( pMsg );
 
     // Perform notification
     if ( m_hNotnEvent )
@@ -142,7 +132,7 @@ P2PeerMsgQue::Preppend ( P2PeerMsg *pMsg )
 
     // Add to head by default
     if ( pMsg )
-      m_oCListP2PeerMsg.AddHead ( pMsg );
+      m_oP2PeerMsgQue.push_front ( pMsg );
 
     // Perform notification
     if ( m_hNotnEvent )
@@ -193,11 +183,13 @@ P2PeerMsgQue::Remove ( )
     P2PsafeCS oSafeCS = m_oCSectionQue;
 
     // To be sure, to be sure
-    if ( m_oCListP2PeerMsg.GetCount() <= 0 )
+    if ( m_oP2PeerMsgQue.empty() )
       return 0;
 
     // Then simply
-    return m_oCListP2PeerMsg.RemoveHead ();
+    P2PeerMsg *pMsg = m_oP2PeerMsgQue.front();
+    m_oP2PeerMsgQue.pop_front ( );
+    return pMsg;
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -213,8 +205,9 @@ P2PeerMsgQue::Flush ( )
     P2PsafeCS oSafeCS = m_oCSectionQue;
 
     // Simply delete all entries
-    while ( m_oCListP2PeerMsg.GetCount() > 0 )
-      delete m_oCListP2PeerMsg.RemoveHead();
+    for ( P2PeerMsg *pMsg : m_oP2PeerMsgQue )
+      delete pMsg;
+    m_oP2PeerMsgQue.clear ( );
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -229,7 +222,7 @@ INT_PTR
 P2PeerMsgQue::GetCount ( )
 {
     // Delegate
-    return m_oCListP2PeerMsg.GetCount();
+    return (INT_PTR)m_oP2PeerMsgQue.size();
 }
 
 //
@@ -243,7 +236,7 @@ bool
 P2PeerMsgQue::IsEmpty  ( )
 {
     // Delegate
-    return m_oCListP2PeerMsg.IsEmpty() ? true : false;
+    return m_oP2PeerMsgQue.empty();
 }
 
 //

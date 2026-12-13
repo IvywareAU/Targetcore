@@ -14,17 +14,18 @@
 # permissions and limitations under the License.
 #
 # run_windows.ps1 -- Phase 4 of MFC_COLLECTIONS_PLAN.md on Windows: build the old
-# and the new Msgcore + Targetcore in Release x64, build the benches ONCE, run
-# them against each side's DLLs, interleaved, and write the comparison.
+# and the new Msgcore + Targetcore in Release x64, build the benches against each
+# side, run them interleaved, and write the comparison.
 #
 #   old = Msgcore $OldMsgcoreRef + Targetcore $OldTargetcoreRef  (real MFC CList/CMap)
 #   new = Msgcore $NewMsgcoreRef + Targetcore $NewTargetcoreRef  (std containers)
 #
 # Benches: mfcstd_bench (this folder), perf_fanout, msgcore_bench and
-# msgstore_bench (MscsUnitTests\perf, exported at HEAD). One exe per bench,
-# built against the OLD side's headers and import libraries; the new DLLs
-# drop in beside it because no export or exported layout changed (the export
-# lists are compared below and the run stops if they differ).
+# msgstore_bench (MscsUnitTests\perf, exported at HEAD). One exe per bench PER
+# SIDE, each built against its own side's headers and import libraries: Phase 3
+# changes the layout of exported classes (and Msgcore's Phase 3 one exported
+# signature), so an exe built against one side must not load the other's DLLs.
+# The bench source is the same file for both. Export differences are reported.
 #
 # DO NOT RUN THIS WHILE ANYTHING ELSE LOADS THE MACHINE (a busy VM included):
 # the numbers would measure the neighbour.
@@ -97,36 +98,42 @@ function Build-Side($side) {
 }
 if (-not $SkipBuild) { Step "build old (Release x64)"; Build-Side old; Step "build new (Release x64)"; Build-Side new }
 
-# Same exports on both sides, or the one-exe premise is false
+# Exports, reported: each side's benches link that side, so a difference is
+# information (Msgcore Phase 3 changes P3Pmsg_SplitRootPath), not a stop
 $db = Get-ChildItem "$VS\VC\Tools\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
 $db = Join-Path $db.FullName "bin\Hostx64\x64\dumpbin.exe"
 function Get-Exports($dll) { & $db /nologo /exports $dll | ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(\S+)') { $Matches[1] } } | Sort-Object }
 foreach ($lib in "Msgcore", "Targetcore") {
     $d = Compare-Object (Get-Exports "$Work\old\bin\$lib.dll") (Get-Exports "$Work\new\bin\$lib.dll")
-    if ($d) { $d | Select-Object -First 10 | Out-String | Write-Host; Fail "$lib exports differ between old and new" }
+    if ($d) { Write-Host "$lib exports differ between old and new:"; $d | Select-Object -First 10 | Out-String | Write-Host }
+    else    { Write-Host "$lib exports: identical" }
 }
 
 # ---------------------------------------------------------------- benches
 $U = "$Work\unittests"
 if (-not $SkipBuild) {
-    Step "benches (built once, against old)"
+    Step "benches (built per side, against that side)"
     if (Test-Path $U) { Remove-Item -Recurse -Force $U }
     New-Item -ItemType Directory -Force $U | Out-Null
     git -C "$M\MscsUnitTests" archive HEAD | tar -x -C $U
     Copy-Item "$Here\mfcstd_bench.cpp" "$U\perf\"
-    $cmd = @"
+    foreach ($side in "old", "new") {
+        $B = "$Work\$side\bench"
+        New-Item -ItemType Directory -Force $B | Out-Null
+        $cmd = @"
 @call "$VS\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
 @cd /d "$U\perf"
 @for %%B in (mfcstd_bench perf_fanout msgcore_bench msgstore_bench) do @(
   cl /nologo /EHsc /MD /O2 /Zi /DNDEBUG /std:c++17 /DWIN32 /D_WINDOWS /D_CONSOLE /D_UNICODE /DUNICODE /D_AFXDLL ^
-     /I"$U" /I"$U\perf" /I"$M\Msgcore" /I"$M\MsgcoreMFC" /I"$M\Targetcore-p4old" /Fo"$U\perf\%%B.obj" /Fd"$U\perf\%%B.pdb" "$U\perf\%%B.cpp" ^
-     /link /DEBUG /LIBPATH:"$Work\old\lib" Msgcore.lib Targetcore.lib ws2_32.lib MsWsock.lib Propsys.lib comsuppw.lib /OUT:"$Work\%%B.exe" > "$Work\build_%%B.log" 2>&1
-  @if errorlevel 1 (echo BENCH BUILD FAILED: %%B & exit /b 1)
+     /I"$U" /I"$U\perf" /I"$M\Msgcore-p4$side" /I"$M\MsgcoreMFC" /I"$M\Targetcore-p4$side" /Fo"$B\%%B.obj" /Fd"$B\%%B.pdb" "$U\perf\%%B.cpp" ^
+     /link /DEBUG /LIBPATH:"$Work\$side\lib" Msgcore.lib Targetcore.lib ws2_32.lib MsWsock.lib Propsys.lib comsuppw.lib /OUT:"$B\%%B.exe" > "$B\build_%%B.log" 2>&1
+  @if errorlevel 1 (echo BENCH BUILD FAILED: $side %%B & exit /b 1)
 )
 "@
-    Set-Content "$Work\build_benches.cmd" $cmd -Encoding ASCII
-    cmd /c "$Work\build_benches.cmd"
-    if ($LASTEXITCODE) { Fail "bench build (see $Work\build_*.log)" }
+        Set-Content "$Work\build_benches_$side.cmd" $cmd -Encoding ASCII
+        cmd /c "$Work\build_benches_$side.cmd"
+        if ($LASTEXITCODE) { Fail "bench build, $side (see $B\build_*.log)" }
+    }
 }
 
 # ---------------------------------------------------------------- runs
@@ -149,7 +156,7 @@ foreach ($side in "old", "new") {
     New-Item -ItemType Directory -Force $d | Out-Null
     foreach ($f in "Msgcore.dll", "Targetcore.dll") { Copy-Item "$Work\$side\bin\$f" $d -Force }
     Copy-Item "$M\bin\Release64\MsgcoreMFC.dll" $d -Force -ErrorAction SilentlyContinue
-    foreach ($c in $cases) { Copy-Item "$Work\$($c.exe).exe" $d -Force }
+    foreach ($c in $cases) { Copy-Item "$Work\$side\bench\$($c.exe).exe" $d -Force }
 }
 $mask = [Convert]::ToInt64($Affinity, 16)
 function Run-One($side, $c, $run) {

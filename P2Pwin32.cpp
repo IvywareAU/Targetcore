@@ -2454,11 +2454,8 @@ Notify_P2PmsgExp_Hub ( P2PaddrSTR strDestin, P2PmsgHubID nHubID, BOOL bRegister 
     }
 
     // Perform registered P2PmsgExp_Hub notifications
-    POSITION pos = 0;
-    while ( pos )
-    {
-      PostP2Pmsg ( 0, *pMsg );
-    }
+    // NOTES: Never written: a POSITION loop that started at 0 stood here, and
+    //        went with the MFC -> std substitution
 
     // Tidy up, and
     PostP2Pmsg ( pMsg, 0 );

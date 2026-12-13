@@ -611,32 +611,29 @@ starCheck:
 //  Constructors and destructor
 P2Padomain::P2Padomain ( )
 {
-    // NB: m_bWildcard / m_oPos have no in-class initialiser; leaving them
+    // NB: m_bWildcard has no in-class initialiser; leaving it
     // uninitialised is UB. On the Windows debug heap the 0xCD fill made
     // m_bWildcard read true (IsMapped() short-circuits to permissive); on
     // Linux it reads 0 and the domain check fails non-deterministically.
     m_bWildcard = false;
-    m_oPos      = 0;
 }
 
 P2Padomain::P2Padomain ( LPCTADDR strP2PaddrDomainTP )
 {
-    m_oPos      = 0;
     m_strDomain = strP2PaddrDomainTP;
     RebuildDomains ( );
 }
 
-//  (Re)tokenise m_strDomain into the m_oCListDomains match list and recompute
+//  (Re)tokenise m_strDomain into the m_vDomains match list and recompute
 //  the wildcard flag. Mirrors the string ctor. Both operator='s call this — the
-//  old operator='s set only m_strDomain, leaving m_oCListDomains empty and
+//  old operator='s set only m_strDomain, leaving the match list empty and
 //  m_bWildcard stale, so IsMapped() over an *assigned* domain silently relied on
 //  the uninitialised wildcard (worked on Windows debug via 0xCD, not on Linux).
 void
 P2Padomain::RebuildDomains ( )
 {
     // Discard any previous match list
-    while ( !m_oCListDomains.IsEmpty() )
-      delete m_oCListDomains.RemoveHead();
+    m_vDomains.clear ( );
 
     // Retokenise
     m_bWildcard = false;
@@ -646,16 +643,13 @@ P2Padomain::RebuildDomains ( )
     {
       if ( strDomain == ("*") )
         m_bWildcard = true;
-      m_oCListDomains.AddTail ( new CStringADDR(strDomain) );
+      m_vDomains.push_back ( strDomain );
       strDomain = m_strDomain.Tokenize( L"|", nToken );
     }
 }
 
 P2Padomain::~P2Padomain ( )
 {
-    // Garbage collection
-    while ( !m_oCListDomains.IsEmpty() )
-      delete m_oCListDomains.RemoveHead();
 }
 
 //  Operators
@@ -699,10 +693,9 @@ P2Padomain::IsMapped ( P2PaddrSTR strP2Paddr ) const
     // Domains
     // NOTES: Multiple ";" delimitered domains may have been
     //        specified
-    POSITION pos = m_oCListDomains.GetHeadPosition ( );
-    while ( pos )
+    for ( const CStringADDR& rDomain : m_vDomains )
     {
-      CStringADDR *pDomain = m_oCListDomains.GetNext ( pos );
+      const CStringADDR *pDomain = &rDomain;
       if ( (*pDomain) == strP2Paddr )
         return true;
 

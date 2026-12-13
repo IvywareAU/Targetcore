@@ -16,10 +16,10 @@
 //  mfcstd_bench.cpp -- Phase 4 of MFC_COLLECTIONS_PLAN.md: the containers the
 //  MFC -> std substitution replaced, measured through Targetcore's PUBLIC API.
 //
-//  ONE BINARY, TWO LIBRARIES. Build this once against either side's headers
-//  (no exported signature or layout changed) and run the same exe with the old
-//  and then the new Targetcore DLL / .so beside it. The harness is then
-//  identical by construction; only the library differs.
+//  ONE SOURCE, TWO BUILDS. Each side builds this file against its own headers
+//  and libraries: Phase 3 changed the layout of exported classes (and one
+//  Msgcore export), so one exe cannot serve both. The harness is still the
+//  same code on both sides; only the library under it differs.
 //
 //  The end-to-end side of the comparison is NOT here: perf_fanout (hub
 //  connection walk, pump queues, routing), msgcore_bench and msgstore_bench
