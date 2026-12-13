@@ -3,6 +3,18 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.15.1
+
+A patch release with one fix. The flat C API, every exported class layout and every wire format are
+unchanged. It needs Msgcore 3.7.1 or later.
+
+- **Pump timers fire on time when more than one is pending.** A pump fires its timers from the
+  front of a queue that must be sorted by deadline, and setting a timer put it in the wrong place.
+  A timer that was due could wait behind a later one, by up to that later timer's whole delay. For
+  example, timers set for 10, 20 and 30 seconds fired at 10, 30 and 30 on Windows. On Linux, two
+  timers set in increasing order already fired in reverse. Timers now fire in deadline order, and
+  timers with the same deadline fire in the order they were set.
+
 ## 3.15.0
 
 A minor release that adds an optional, Windows-only debug hub for TargetcoreTools' debugger. It is
