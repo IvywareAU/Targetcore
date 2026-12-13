@@ -58,6 +58,26 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.15.2.0, a PATCH on 3.15.1; runs on Msgcore 3.7.1 (gated on 4.0.0). No
+//  API, layout or wire change.
+//
+//  A PUMP'S 257TH TIMER CAN BE KILLED. A timer ID was threadID*0x100 plus a
+//  per-pump 16-bit counter, and KillP2PmsgTimer/CancelP2PmsgTimer found the
+//  pump as ID/0x100. The counter never wrapped at 256, so from a pump's 257th
+//  timer onward ID/0x100 named another thread: Kill and Cancel threw "pump not
+//  started", or (Windows thread IDs are multiples of 4) reached a different
+//  pump. The uncancelled timers piled up until SetP2PmsgTimer refused at the
+//  1024 limit. IDs are now a process-wide counter, unique among live timers
+//  and never 0, and s_mapPITimer records which pump holds each live timer. An
+//  ID no live timer has is "not located", as an already-fired timer always
+//  was: Kill returns the ID, Cancel returns without throwing (~P2PeerCon
+//  cancels). PITimerID is still a UINT. Gates, Windows Debug x64: exports
+//  1119, MscsUnitTests 219/1290, transport meshes and p2p_acceptcap, and a
+//  timer test through the DLL (first kill failure at the 257th timer on
+//  3.15.0; passes here).
+//
+//  BELOW IS THE 3.15.1 RATIONALE.
+//
 //  3.15.1.0, a PATCH on 3.15.0; runs on Msgcore 3.7.1 (gated on 4.0.0). No
 //  API, layout or wire change.
 //
@@ -924,23 +944,23 @@
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
 #define TARGETCORE_VERSION_MINOR  15
-#define TARGETCORE_VERSION_PATCH  1
+#define TARGETCORE_VERSION_PATCH  2
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,15,1,0
+#define TARGETCORE_VERSION_COMMAS 3,15,2,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.15.1.0"
+#define TARGETCORE_VERSION_STRING "3.15.2.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x030F0100 is 3.15.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x030F0200 is 3.15.2.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x030F0100
+#define TARGETCORE_VERSION_HEX    0x030F0200
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -956,7 +976,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.15.1.0"
+#define TARGETCORE_VERSION_STRINGW L"3.15.2.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

@@ -3,6 +3,19 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.15.2
+
+A patch release with one fix. The flat C API, every exported class layout and every wire format are
+unchanged. It needs Msgcore 3.7.1 or later.
+
+- **Timers can be killed and cancelled however many a pump has set.** From a pump's 257th timer
+  onward, `KillP2PmsgTimer` and `CancelP2PmsgTimer` looked for the timer on the wrong thread: they
+  threw "pump not started", or could reach a different pump. A long-running pump that sets and
+  cancels timers lost the ability to cancel them, and the leftovers piled up until
+  `SetP2PmsgTimer` refused new timers at the limit of 1024. Timer IDs no longer encode the pump.
+  Killing or cancelling a timer that has already fired is reported as "not located", as before,
+  and so is any other ID that is not a live timer, where `CancelP2PmsgTimer` could throw.
+
 ## 3.15.1
 
 A patch release with one fix. The flat C API, every exported class layout and every wire format are
