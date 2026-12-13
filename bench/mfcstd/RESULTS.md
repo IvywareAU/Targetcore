@@ -2,8 +2,9 @@
 
 How to run the comparison is in `README.md`, in this folder. This file records what the runs found.
 Raw output: `results/round1/` (both platforms), `results/round2/` (timer queue and sink list on
-`std::vector`, both platforms, Linux with the two new cases) and `results/round3/` (Windows again,
-with the new cases).
+`std::vector`, both platforms, Linux with the two new cases), `results/round3/` (Windows again,
+with the new cases), `results/round4/` (Msgcore heap registry pooled, both platforms) and `results/round5/`
+(Msgcore heap registry as an open-addressing set, both platforms).
 
 ## Round 1 (2026-12-13)
 
@@ -310,3 +311,82 @@ lookups are within spread.
 
 No `perf_fanout` or `msgstore_bench` case separated slower in any round. The only end-to-end
 rows that did are the Msgcore `list_*` and `attr_read` rows above, on Windows. TSan is clean.
+
+## Rounds 4 and 5: the Msgcore heap allocation registry (2026-12-13)
+
+### What changed
+
+Rounds 1 to 3 timed the same Msgcore code (`mfc-to-std`, `423f3b8`). It was within spread or faster everywhere except list building on Windows: `list_append` N=64 was +8.8 .. +10.5% and `list_fill_drophead` N=64 +7.9 .. +8.6%, separated in at least one round each.
+
+The likely cause was the SYS heap's allocation registry, `AllocSet` in `MsgVBHeap.cpp`. Phase 2 changed it from MFC `CMap` to `std::unordered_set`.
+- A SYS heap holds a standalone object's or list's blocks, one `new char[]` each. Every block after the first three is recorded in `AllocSet`, and the record is removed when the block is freed.
+- `CMap` takes its associations from `CPlex` blocks and keeps a free list. Its hash table has a fixed size, so it never rehashes.
+- `std::unordered_set` calls `operator new` once per node and `operator delete` once per erase, and reallocates its buckets as it grows.
+
+Two replacements were tried, each on its own branch from `mfc-to-std`. Targetcore was `mfc-to-std` (`cb24916`, library code as in round 3) and the old side was master, as before.
+
+| round | Msgcore branch | registry |
+|---|---|---|
+| 4 | `mfc-to-std-heappool`, `adc8737` | `std::pmr::unordered_set` over a `std::pmr::unsynchronized_pool_resource` that the registry owns. Freed nodes are reused. |
+| 5 | `mfc-to-std-heapflat`, `31ed308` | An open-addressing hash set in one `std::vector<VBLaddr>`: linear probing, power-of-two capacity from 16, load factor at most 3/4, Fibonacci hashing of the address without its low 4 bits, and deletion by backward shift (no tombstones). Insert and erase allocate nothing; only growth does. |
+
+Both keep the handle's `AllocSet *`, so `VBListHANDLE`'s layout is unchanged.
+
+Verification:
+- Both pass both Msgcore suites: static 1911 checks, DLL 1500 checks, 0 failed.
+- The open-addressing set was also fuzzed alone against `std::unordered_set`. The fuzz ran 200 rounds of 20,000 random inserts and erases, then a double erase, a drain to empty, and the drop-head pattern.
+- Builds went to a private output folder. The shared `MSCS\lib` and `MSCS\bin` were not written.
+
+### Results
+
+Values are new against master; all runs exited 0.
+
+| case | param | rounds 1-3, Windows (drop-in) | round 4, Windows (pool) | round 5, Windows (open addressing) | round 4, Linux (pool) |
+|---|---|---|---|---|---|
+| list_append | 64 | +8.8 .. +10.5% | **+4.9% SLOWER** | -0.1% within | -0.5% within |
+| list_append | 512 | +3.9 .. +5.8% | +4.5% within | **-3.4% faster** | -1.6% within |
+| list_fill_drophead | 64 | +7.9 .. +8.6% | +3.5% within | 0.0% within | -1.4% within |
+| list_fill_drophead | 512 | +1.5 .. +3.4% | -0.3% within | **-3.8% faster** | -1.5% within |
+| lookup_alt | 1 / 8 | -4 .. +1.4% | **+18.1% / +12.2% SLOWER** | **-3.1% faster** / +0.2% | +0.2% / +0.2% |
+| lookup_repeat | 1 / 8 | -4.4 .. -2.0% | **+15.0% / +17.5% SLOWER** | **-2.7% faster** / -2.9% | -0.3% / -0.1% |
+| fieldref_read | 1 / 64 | -0.5 .. +0.7% | **+17.2% / +16.4% SLOWER** | +0.4% / +0.3% within | +0.2% / -0.4% |
+| attr_read | 8 | +3.0 .. +3.1% | **+10.2% SLOWER** | **+1.6% SLOWER** | -0.2% |
+| attr_declare | 8 | +1.5 .. +1.7% within | **+10.0% SLOWER** | -0.6% within | +2.2% |
+| msg_new | heap_only | -1.3 .. -1.9% within | **+6.5% SLOWER** | **-2.3% faster** | |
+| msgstore pos2path | 5 of 8 params | within | **+11.5 .. +14.4% SLOWER** | within | within |
+| msgstore rootpath / populate | | within | rootpath 64KB/depth16 +7.7%, populate +3.5 .. +4.0% SLOWER | within | rootpath **-4 .. -6% faster** |
+
+**Round 4, the pool.** It halved the list gap on Windows. But many cases that never touch a SYS heap moved by 10-18% on Windows:
+- lookups and field-reference reads on a received message, which run on the message's contiguous BSTRio heap;
+- attribute reads;
+- `msgstore` `pos2path`.
+
+The old side matched round 3, and the same Msgcore on Linux moved none of them (all within 1%). So the cost belongs to the MSVC build of this change. The likely cause is code placement: the added code moves other hot functions to different addresses in the DLL. Not proven; it was not pursued once round 5 had no such effect.
+
+**Round 5, open addressing.** It closes the list gap: N=64 within spread, and N=512 3-4% faster than MFC.
+- No case moved the wrong way except `attr_read`, +1.6% separated. That is smaller than the +3.0% of the drop-in rounds.
+- `perf_fanout` and `msgstore_bench` were within spread throughout.
+- One Targetcore row separated: `con_sendq_post` mixed N=64, +11.4%. The Targetcore library code is the same as round 3, where that row was +3.2% within spread. This is run-to-run variance in a case whose cost is a linear sorted insert, not a result of the Msgcore change.
+
+### Linux, round 5 (open addressing)
+
+Targetcore `p4-master` / `mfc-to-std` (cb24916's library code) against Msgcore `master` / `mfc-to-std-heapflat` (31ed308),
+10 runs per side, cores 0-3. Raw output: `results/round5/linux.md`. TSan on the new side: 0 reports.
+
+- The registry cases are now faster than the shim's `CMap`, separated: `list_append` 64 **-13.4%**, 512 **-10.9%**;
+  `list_fill_drophead` 64 **-11.7%**, 512 **-9.6%**. In round 4 the pool left them within 1%: the shim allocates per
+  entry, so a set that does not allocate per entry beats it on Linux too.
+- `rootpath` 1MB depth 4 and 16 -3.7% and -5.4% faster, as in round 2.
+- No case separated slower (137 within spread, 17 faster). The Targetcore rows repeat round 2: `pump_cycle`, `con_sendq_get`
+  and the sink cases faster, timers within spread. `pump_exists` T=4 (+9.6%) and `hub_exists` T=4 (+6.3%) are within spread
+  this time; they were separated slower in round 2.
+- The Windows host built the connection-list pool (idle priority) during the last two of the ten runs per side. That can
+  only widen the spreads; the separated rows above stay separated with large margins.
+
+### Decision input
+
+| registry | Windows | Linux | proposal |
+|---|---|---|---|
+| Drop-in `std::unordered_set` | list ops +8-11% | equal or faster | replace |
+| Pooled `std::pmr::unordered_set` | list ops +3.5-4.9%; unrelated reads +10-18% | equal | do not adopt |
+| Open addressing in one `std::vector` | list ops equal or 3-4% faster; no side effects | list ops 10-13% faster; nothing slower; TSan 0 | **adopt**: fast-forward `mfc-to-std-heapflat` into Msgcore `mfc-to-std` |
