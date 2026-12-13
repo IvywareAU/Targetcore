@@ -33,6 +33,7 @@
 #include <list>
 #include <memory_resource>             // hub connection-list node pool
 #include <deque>
+#include "RingQue.h"                     // pump message queue (see m_oP2PmsgQue)
 #include <atomic>
 #include <algorithm>
 #include <string>
@@ -1054,7 +1055,13 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
       //  is 1024), so the move on a mid-queue insert or erase is a short
       //  memmove of pointers. The reserve in the constructor covers the usual
       //  depth without any allocation at all
-      std::deque<P2Pmsg*>  m_oP2PmsgQue;
+      //  NOTES: The pump's message queue: CList, then std::deque, now a RingQue
+      //  (RingQue.h). Messages are appended (push_front for an urgent one) and
+      //  taken off the head; MSVC's std::deque allocates a 16-byte block every
+      //  second push, and bench/mfcstd measured pump_post N=64 +9..+17% over
+      //  CList on Windows (separated in round 3). The ring allocates only to
+      //  grow and keeps its peak size, as CList's CPlex blocks did
+      RingQue<P2Pmsg*>     m_oP2PmsgQue;
       std::vector<P2Pmsg*> m_oP2PmsgPit;
       std::deque<P2PsigID> m_oP2PsigQue;
 };

@@ -170,6 +170,9 @@
     <ClInclude Include="P2PeerMsgQue.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="RingQue.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="P2PeerService.h">
       <Filter>Header Files</Filter>
     </ClInclude>

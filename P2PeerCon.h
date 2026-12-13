@@ -29,7 +29,7 @@
 #include <memory>   // std::shared_ptr m_pxAccepted - same rule, and it matters more here:
                     // shared_ptr's control block IS an allocation, so a DEBUG_NEW rewritten
                     // into this header would allocate it against P2PeerCon.h's line numbers
-#include <deque>    // m_oMsgQue (P2PeerMsgDeque) - same rule
+#include "RingQue.h" // m_oMsgQue (P2PeerMsgRing) - same rule: its std::vector allocates
 #include <vector>   // P2Padomain's match list, in P2Peer.h below - same rule
 
 #ifndef NO_DEBUG_NEW
@@ -41,6 +41,11 @@
 #include "Msgexception.h"
 class P2PeerTarget;
 class P2PeerHub;
+class P2PeerMsg;
+
+//  A connection's send queue (m_oMsgQue), in priority order: was CList, then
+//  std::deque (P2PeerMsgDeque); see RingQue.h for why it is a ring
+typedef RingQue<P2PeerMsg*> P2PeerMsgRing;
 
 ///////////////////////////////////////////////////////////////////////
 //  P2PeerCon_MAP handler result types
@@ -706,7 +711,7 @@ class Targetcore_EXT P2PeerCon : public P2PeerConPlc
       P2PeerTarget    *m_pP2PeerTarget;
     protected:
       CRITICAL_SECTION m_oCSectMsgQue;
-      P2PeerMsgDeque   m_oMsgQue;
+      P2PeerMsgRing    m_oMsgQue;
       P2Pevent        *m_pEvent;
       HANDLE           m_hFile;
       HANDLE           m_hFileCPort;

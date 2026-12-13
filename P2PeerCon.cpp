@@ -2245,7 +2245,7 @@ P2PeerCon::PostP2PeerMsg ( P2PeerMsg *pMsg )
 
 //  The head of a connection's message queue, taken off it (CList's RemoveHead)
 static P2PeerMsg*
-PopHeadP2PeerMsg ( P2PeerMsgDeque& rQue )
+PopHeadP2PeerMsg ( P2PeerMsgRing& rQue )
 {
     P2PeerMsg *pMsg = rQue.front();
     rQue.pop_front ( );
