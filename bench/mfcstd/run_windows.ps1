@@ -1,0 +1,174 @@
+# Copyright © 2026 Khrustal & Mann
+#              MELBOURNE, VICTORIA, AUSTRALIA, 3000
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+# implied. See the License for the specific language governing
+# permissions and limitations under the License.
+#
+# run_windows.ps1 -- Phase 4 of MFC_COLLECTIONS_PLAN.md on Windows: build the old
+# and the new Msgcore + Targetcore in Release x64, build the benches ONCE, run
+# them against each side's DLLs, interleaved, and write the comparison.
+#
+#   old = Msgcore $OldMsgcoreRef + Targetcore $OldTargetcoreRef  (real MFC CList/CMap)
+#   new = Msgcore $NewMsgcoreRef + Targetcore $NewTargetcoreRef  (std containers)
+#
+# Benches: mfcstd_bench (this folder), perf_fanout, msgcore_bench and
+# msgstore_bench (MscsUnitTests\perf, exported at HEAD). One exe per bench,
+# built against the OLD side's headers and import libraries; the new DLLs
+# drop in beside it because no export or exported layout changed (the export
+# lists are compared below and the run stops if they differ).
+#
+# DO NOT RUN THIS WHILE ANYTHING ELSE LOADS THE MACHINE (a busy VM included):
+# the numbers would measure the neighbour.
+#
+#   .\run_windows.ps1 [-Runs 10] [-Out <dir>] [-Affinity 0xF] [-Quick] [-SkipBuild]
+#
+# Build trees: detached git worktrees inside MSCS\ (so MSCS\Directory.Build.props
+# applies, as for every MSCS build): Targetcore-p4old, Targetcore-p4new,
+# Msgcore-p4old, Msgcore-p4new. Targetcore's ..\Msgcore headers are the MSCS\Msgcore
+# checkout's, whichever branch it is on; the script reports any header that
+# differs from either Msgcore ref. All outputs go under -Work; MSCS\lib and
+# MSCS\bin are never written.
+param(
+    [int]    $Runs              = 10,
+    [string] $Work              = "C:\_Dev\_ClaudeCode\_mfcstd-verify\phase4",
+    [string] $Out               = "",
+    [string] $OldTargetcoreRef  = "origin/master",
+    [string] $NewTargetcoreRef  = "mfc-to-std",
+    [string] $OldMsgcoreRef     = "master",
+    [string] $NewMsgcoreRef     = "mfc-to-std",
+    [string] $Affinity          = "0xF",
+    [string] $OpenSslRoot       = "C:\_Dev\_ClaudeCode\MSCS\Targetcore-timerfix\vcpkg_installed\x64-windows-static-md\",
+    [switch] $Quick,
+    [switch] $SkipBuild
+)
+$ErrorActionPreference = "Stop"
+$M   = "C:\_Dev\_ClaudeCode\MSCS"
+$VS  = "C:\Program Files\Microsoft Visual Studio\18\Community"        # VS 2026 only
+$Here = $PSScriptRoot
+if (-not $Out) { $Out = Join-Path $Work ("results-" + (Get-Date -Format "yyyyMMdd-HHmm")) }
+New-Item -ItemType Directory -Force $Work, $Out, "$Out\old", "$Out\new" | Out-Null
+
+function Step($s) { Write-Host "== $s" }
+function Fail($s) { Write-Host "FAILED: $s"; exit 1 }
+
+# ---------------------------------------------------------------- sources
+function Use-Worktree($repo, $dir, $ref) {
+    if (-not (Test-Path $dir)) { git -C $repo worktree add -q --detach $dir $ref; if ($LASTEXITCODE) { Fail "worktree $dir" } }
+    else { git -C $dir checkout -q --detach $ref; if ($LASTEXITCODE) { Fail "checkout $ref in $dir" } }
+    (git -C $dir rev-parse --short HEAD).Trim()
+}
+Step "sources"
+git -C "$M\Targetcore" fetch -q origin
+$sha = [ordered]@{}
+$sha.tc_old = Use-Worktree "$M\Targetcore" "$M\Targetcore-p4old" $OldTargetcoreRef
+$sha.tc_new = Use-Worktree "$M\Targetcore" "$M\Targetcore-p4new" $NewTargetcoreRef
+$sha.mc_old = Use-Worktree "$M\Msgcore"    "$M\Msgcore-p4old"    $OldMsgcoreRef
+$sha.mc_new = Use-Worktree "$M\Msgcore"    "$M\Msgcore-p4new"    $NewMsgcoreRef
+$sha.unittests = (git -C "$M\MscsUnitTests" rev-parse --short HEAD).Trim()
+$sha.msgcore_headers_checkout = (git -C "$M\Msgcore" rev-parse --short HEAD).Trim()
+foreach ($r in @($OldMsgcoreRef, $NewMsgcoreRef)) {
+    $d = git -C "$M\Msgcore" diff --stat $r -- "*.h" "*.hpp"
+    if ($d) { Write-Host "NOTE: MSCS\Msgcore headers differ from $r (Targetcore compiles against MSCS\Msgcore):"; $d | Select-Object -Last 3 | ForEach-Object { "   $_" } }
+}
+$sha | ConvertTo-Json | Set-Content "$Out\sides.json"
+$sha.GetEnumerator() | ForEach-Object { "   {0,-26} {1}" -f $_.Key, $_.Value }
+
+# ---------------------------------------------------------------- libraries
+$MSB = "$VS\MSBuild\Current\Bin\MSBuild.exe"
+function Build-Side($side) {
+    $o = "$Work\$side"
+    New-Item -ItemType Directory -Force "$o\lib" | Out-Null
+    $env:WDMSCS_VSUTILS = $null
+    & $MSB "$M\Msgcore-p4$side\Msgcore(2026).vcxproj" /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 `
+        /p:OutDir="$o\bin\" /p:IntDir="$o\obj\msgcore\" /p:WDMSCS_LIB="$o\lib" > "$o\build_msgcore.log" 2>&1
+    if ($LASTEXITCODE) { Fail "Msgcore $side (see $o\build_msgcore.log)" }
+    & $MSB "$M\Targetcore-p4$side\Targetcore(2026).vcxproj" /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 `
+        /p:TargetcoreOpenSslRoot="$OpenSslRoot" /p:OutDir="$o\bin\" /p:IntDir="$o\obj\targetcore\" /p:WDMSCS_LIB="$o\lib" > "$o\build_targetcore.log" 2>&1
+    if ($LASTEXITCODE) { Fail "Targetcore $side (see $o\build_targetcore.log)" }
+}
+if (-not $SkipBuild) { Step "build old (Release x64)"; Build-Side old; Step "build new (Release x64)"; Build-Side new }
+
+# Same exports on both sides, or the one-exe premise is false
+$db = Get-ChildItem "$VS\VC\Tools\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+$db = Join-Path $db.FullName "bin\Hostx64\x64\dumpbin.exe"
+function Get-Exports($dll) { & $db /nologo /exports $dll | ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(\S+)') { $Matches[1] } } | Sort-Object }
+foreach ($lib in "Msgcore", "Targetcore") {
+    $d = Compare-Object (Get-Exports "$Work\old\bin\$lib.dll") (Get-Exports "$Work\new\bin\$lib.dll")
+    if ($d) { $d | Select-Object -First 10 | Out-String | Write-Host; Fail "$lib exports differ between old and new" }
+}
+
+# ---------------------------------------------------------------- benches
+$U = "$Work\unittests"
+if (-not $SkipBuild) {
+    Step "benches (built once, against old)"
+    if (Test-Path $U) { Remove-Item -Recurse -Force $U }
+    New-Item -ItemType Directory -Force $U | Out-Null
+    git -C "$M\MscsUnitTests" archive HEAD | tar -x -C $U
+    Copy-Item "$Here\mfcstd_bench.cpp" "$U\perf\"
+    $cmd = @"
+@call "$VS\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
+@cd /d "$U\perf"
+@for %%B in (mfcstd_bench perf_fanout msgcore_bench msgstore_bench) do @(
+  cl /nologo /EHsc /MD /O2 /Zi /DNDEBUG /std:c++17 /DWIN32 /D_WINDOWS /D_CONSOLE /D_UNICODE /DUNICODE /D_AFXDLL ^
+     /I"$U" /I"$U\perf" /I"$M\Msgcore" /I"$M\MsgcoreMFC" /I"$M\Targetcore-p4old" /Fo"$U\perf\%%B.obj" /Fd"$U\perf\%%B.pdb" "$U\perf\%%B.cpp" ^
+     /link /DEBUG /LIBPATH:"$Work\old\lib" Msgcore.lib Targetcore.lib ws2_32.lib MsWsock.lib Propsys.lib comsuppw.lib /OUT:"$Work\%%B.exe" > "$Work\build_%%B.log" 2>&1
+  @if errorlevel 1 (echo BENCH BUILD FAILED: %%B & exit /b 1)
+)
+"@
+    Set-Content "$Work\build_benches.cmd" $cmd -Encoding ASCII
+    cmd /c "$Work\build_benches.cmd"
+    if ($LASTEXITCODE) { Fail "bench build (see $Work\build_*.log)" }
+}
+
+# ---------------------------------------------------------------- runs
+#  bench, arguments, label. perf_fanout and the Msgcore benches are the
+#  end-to-end side; their registrations in MscsUnitTests\perf\CMakeLists.txt.
+$cases = @(
+    @{ exe = "mfcstd_bench";   args = @();                         tag = "mfcstd" },
+    @{ exe = "perf_fanout";    args = @("fan", "64", "500", "10000");   tag = "fanout_fan64" },
+    @{ exe = "perf_fanout";    args = @("chain", "4", "500", "10000");  tag = "fanout_chain4" },
+    @{ exe = "msgcore_bench";  args = @("1");                      tag = "msgcore" },
+    @{ exe = "msgstore_bench"; args = @("1024");                   tag = "msgstore" }
+)
+if ($Quick) {
+    $Runs = [Math]::Min($Runs, 2); $env:BENCH_QUICK = "1"
+    $cases[1].args = @("fan", "8", "50", "500"); $cases[2].args = @("chain", "2", "50", "500")
+    $cases[4].args = @("64")
+}
+foreach ($side in "old", "new") {
+    $d = "$Work\run-$side"
+    New-Item -ItemType Directory -Force $d | Out-Null
+    foreach ($f in "Msgcore.dll", "Targetcore.dll") { Copy-Item "$Work\$side\bin\$f" $d -Force }
+    Copy-Item "$M\bin\Release64\MsgcoreMFC.dll" $d -Force -ErrorAction SilentlyContinue
+    foreach ($c in $cases) { Copy-Item "$Work\$($c.exe).exe" $d -Force }
+}
+$mask = [Convert]::ToInt64($Affinity, 16)
+function Run-One($side, $c, $run) {
+    $d   = "$Work\run-$side"
+    $log = "$Out\$side\$($c.tag)_$('{0:D2}' -f $run).log"
+    $env:MSCS_COMMIT = if ($side -eq "old") { "tc $($sha.tc_old) mc $($sha.mc_old)" } else { "tc $($sha.tc_new) mc $($sha.mc_new)" }
+    $p = Start-Process -FilePath "$d\$($c.exe).exe" -ArgumentList $c.args -WorkingDirectory $d -NoNewWindow -PassThru `
+                       -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    try { $p.ProcessorAffinity = [IntPtr]$mask; $p.PriorityClass = "High" } catch { }
+    if (-not $p.WaitForExit(1800000)) { $p.Kill(); Add-Content $log "RESULT FAIL (timeout)" }
+    "{0,-4} {1,-14} run {2,2}  exit {3}" -f $side, $c.tag, $run, $p.ExitCode
+}
+Step "runs: $Runs per side, interleaved, affinity $Affinity"
+for ($r = 1; $r -le $Runs; $r++) {
+    $order = if ($r % 2) { "old", "new" } else { "new", "old" }      # alternate who goes first
+    foreach ($c in $cases) { foreach ($side in $order) { Run-One $side $c $r } }
+}
+
+# ---------------------------------------------------------------- compare
+Step "compare"
+python "$Here\compare.py" $Out --md "$Out\results.md" --csv "$Out\results.csv"
+Write-Host "results: $Out\results.md"

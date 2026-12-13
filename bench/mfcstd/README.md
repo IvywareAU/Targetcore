@@ -1,0 +1,65 @@
+# Phase 4: the old-vs-new speed comparison
+
+The MFC → std container substitution (`MFC_COLLECTIONS_PLAN.md` in Targetcore and in Msgcore)
+does not reach master or a release until this comparison has been run and the project owner has
+decided from it. This folder is the comparison. Nothing in it changes the library.
+
+**Do not run it while anything else loads the machine**, a busy VM included. The numbers would
+measure the neighbour.
+
+## What is compared
+
+| Side | Msgcore | Targetcore | Containers |
+|---|---|---|---|
+| old | `master` | `origin/master` (3.15.1: the timer fix is on both sides) | MFC on Windows, the shim (`mfcshim.h`) on Linux |
+| new | `mfc-to-std` | `mfc-to-std` | `std::list`, `std::deque`, `std::vector`, `std::unordered_map` |
+
+All refs are parameters of the drivers.
+
+## Benches
+
+| Bench | Source | Measures | Stage |
+|---|---|---|---|
+| `mfcstd_bench timers` | here | timer Set while filling to D, Kill in random order (D = 16, 250) | 6 |
+| `mfcstd_bench sinks` | here | event sink Create+Close and Enum with 0 / 64 / 1024 open | 2 |
+| `mfcstd_bench lookups` | here | `P2PmsgHubExists`, `P2PmsgPumpExists`, `IsP2PmsgHubInProcess` over 32 hubs, 1 and 4 threads | 3, 5 |
+| `mfcstd_bench cons` | here | `EnumP2PmsgCon` walk and `RetainP2PmsgCons` with 16 / 64 loopback TCP connections | 7, 8 |
+| `mfcstd_bench churn` | here | connect, log in and close one client hub | 4, 7 |
+| `perf_fanout fan 64` | MscsUnitTests/perf | one hub, 65 connections: route walk latency and throughput | 6, 7 |
+| `perf_fanout chain 4` | MscsUnitTests/perf | 4 relay hops: latency and throughput through pumps | 6 |
+| `msgcore_bench 1` | MscsUnitTests/perf | Msgcore build/read/serialise paths | Msgcore |
+| `msgstore_bench 1024` | MscsUnitTests/perf | `RootPath2Object`, triggers, store at 64 KB / 1 MB | Msgcore Phase 2 |
+
+Every bench prints `perf_common.h`'s human line and a `PERFJSON` line per case.
+
+## Running
+
+Windows (VS 2026, Release x64):
+
+```powershell
+.\run_windows.ps1 -Runs 10 -Affinity 0xF            # all; results under C:\_Dev\_ClaudeCode\_mfcstd-verify\phase4
+.\run_windows.ps1 -Quick                            # smoke: 2 runs, small sizes
+```
+
+Linux (the Ubuntu VM, GCC, Release, then TSan on the new side):
+
+```bash
+SRC=~/MSCS RUNS=10 CPUS=0-3 ./run_linux.sh
+SRC=~/MSCS ./run_linux.sh --quick --no-tsan          # smoke
+```
+
+Both drivers build each side from detached checkouts, alternate which side runs first in each
+round, pin the CPUs, and finish with `compare.py`, which writes `results.md` and `results.csv`:
+per case the median p50 over the runs, the spread of the per-run p50, the median p99, the delta
+(negative is better for times, positive for rates), and whether the spreads overlap.
+
+On Windows one bench binary runs against both sides' DLLs; the driver stops if the two sides'
+export lists differ. On Linux each side builds its own copy of the benches from the same source.
+
+## Limits worth knowing
+
+- Timer IDs: a pump's 257th timer onward cannot be killed or cancelled (pre-existing, recorded in
+  the plan), so the timer case uses a fresh hub per repetition and at most 250 timers.
+- `mfcstd_bench` counts allocations only inside the bench exe on Windows (`perf_common.h`).
+- On Windows, Targetcore compiles against the `MSCS\Msgcore` checkout's headers for both sides; the
+  driver reports any header that differs from either Msgcore ref.
