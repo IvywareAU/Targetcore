@@ -836,6 +836,16 @@ TOP:      UINT     uiPitimerID = m_nThreadId*0x100+m_nPitimeID++;
           s_uPitimeID++;
           return uiPitimerID;
         }
+      //  Keeps the queue sorted by deadline, equal deadlines first-set first:
+      //  the pump only ever looks at the head (PollTimer, GetTimer)
+      //  NOTES: Inserts after the LAST entry due no later than this one. The
+      //         loop used to test GetPrev(pos)'s element and then insert after
+      //         pos - which GetPrev had already moved to the element BEFORE it,
+      //         so every timer landed one place early. Worse, when the match was
+      //         the head, pos was NULL: MFC's InsertAfter(NULL) appends and the
+      //         Linux shim's prepends. Timers set 10, 20, 30 s queued as 10, 30,
+      //         20 (MFC) and 20, 30, 10 (shim), and a due timer waited behind a
+      //         later one at the head
       UINT
         SetTimer ( P2Pmsg *pP2Pmsg )
         {
@@ -843,12 +853,13 @@ TOP:      UINT     uiPitimerID = m_nThreadId*0x100+m_nPitimeID++;
           POSITION pos = m_oCListP2PmsgPit.GetTailPosition();
           while ( pos )
           {
-            if ( m_oCListP2PmsgPit.GetPrev(pos)->iPitime
+            if ( m_oCListP2PmsgPit.GetAt(pos)->iPitime
                                           <= pP2Pmsg->iPitime )
             {
               m_oCListP2PmsgPit.InsertAfter ( pos, pP2Pmsg );
               return pP2Pmsg->iPitimeID;
             }
+            m_oCListP2PmsgPit.GetPrev ( pos );
           };
           m_oCListP2PmsgPit.AddHead ( pP2Pmsg );
           return pP2Pmsg->iPitimeID;
