@@ -85,7 +85,9 @@ P2PeerMsgQue::Append ( P2PeerMsg *pMsg )
     // Observe priority
 ASSERT(::AfxIsValidAddress(pMsg,sizeof(P2PeerMsg)));
 //ASSERT(pMsg->Type());//DELETE-ME
-    if ( m_oCListP2PeerMsg.GetCount() > 1 )
+    // NOTES: Was GetCount() > 1, which appended behind a single queued
+    //        message whatever the priority
+    if ( m_oCListP2PeerMsg.GetCount() > 0 )
     {
       POSITION pos = m_oCListP2PeerMsg.GetTailPosition();
 

@@ -2177,6 +2177,8 @@ P2PeerCon::Drop ( P2Pevent *pEVENT )
 ///////////////////////////////////////////////////////////////////////
 //  P2PeerMsg Management
 
+static bool IsHandshakeP2PeerMsg ( P2PeerMsg *pMsg );   // below
+
 //
 //  Posts a message to this P2PeerCon object. Thread safe
 //  asynchronous operation
@@ -2201,29 +2203,40 @@ P2PeerCon::PostP2PeerMsg ( P2PeerMsg *pMsg )
     //P2PeerMsg *pMsgLock = pMsg;
     ASSERT(m_eP2PeerConMode!=P2PeerCon_SERVICE);
 
-    // Optimise - no entries, last entry or first entry
-    // NOTES: Most common or normal senarios
+    // Optimise - no entries, or not more urgent than the last entry
+    // NOTES: The common case: everything at P2PeerPriNormal
     if ( m_oCListMsgQue.GetCount() <= 0                 ||
-         m_oCListMsgQue.GetTail()->Priority() <= nP2Pri ||
-         m_oCListMsgQue.GetHead()->Priority()  > nP2Pri    )
+         m_oCListMsgQue.GetTail()->Priority() <= nP2Pri    )
       m_oCListMsgQue.AddTail ( pMsg );
 
-    // Sorted
+    // Sorted: a lower value is more urgent, the head leaves first
+    // NOTES: After the last entry, walking back from the tail, that is not
+    //        less urgent than pMsg, so equal priorities stay in posting order;
+    //        at the head when there is none
+    //      : Never ahead of a handshake message (PostHandshakeP2PeerMsg): the
+    //        far end refuses application traffic ahead of the login, so a
+    //        priority does not overtake one
+    //      : There was a third fast path, "first entry", that APPENDED a
+    //        message more urgent than the head - so a P2PeerPriHigh message
+    //        posted behind P2PeerPriNormal ones left last, and the queue was
+    //        unsorted from then on, misplacing later inserts too
     else
     {
-      POSITION pos = m_oCListMsgQue.GetTailPosition();
-      POSITION posInsert = 0;
+      POSITION pos      = m_oCListMsgQue.GetTailPosition();
+      POSITION posAfter = 0;
       while ( pos )
       {
-        posInsert = pos;
-        if ( m_oCListMsgQue.GetPrev(pos)->Priority() <= nP2Pri )
+        POSITION   posThis = pos;
+        P2PeerMsg *pQueued = m_oCListMsgQue.GetPrev ( pos );
+        if ( pQueued->Priority() <= nP2Pri || IsHandshakeP2PeerMsg ( pQueued ) )
         {
-          m_oCListMsgQue.InsertAfter ( posInsert, pMsg );
-          pMsg = 0;
-          pos  = 0;
+          posAfter = posThis;
+          break;
         }
       }
-      if ( pMsg )
+      if ( posAfter )
+        m_oCListMsgQue.InsertAfter ( posAfter, pMsg );
+      else
         m_oCListMsgQue.AddHead ( pMsg );
     }
 
