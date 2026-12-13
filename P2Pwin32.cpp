@@ -648,6 +648,7 @@ class P2PmsgPump
           m_bP2Pexplorer     = false;
           m_dwExpumpMask     = 0;
           m_pP2PmsgHubMgr    = 0;
+          m_oP2PmsgPit.reserve ( 16 );          // refer m_oP2PmsgPit
           s_ThreadID_P2PmsgPump.SetAt( m_nThreadId, this );
           InitializeCriticalSection  ( &m_oCSection );
           t_pP2PmsgPumpSelf = this;    // T5, refer t_pP2PmsgPumpSelf
@@ -681,8 +682,9 @@ class P2PmsgPump
           //        never dispatched, so releasing them here cannot double-free.
           while ( !m_oP2PmsgQue.empty() )
             { P2Pmsg *p = m_oP2PmsgQue.front(); m_oP2PmsgQue.pop_front(); ReleaseP2Pmsg ( p ); }
-          while ( !m_oP2PmsgPit.empty() )
-            { P2Pmsg *p = m_oP2PmsgPit.front(); m_oP2PmsgPit.pop_front(); UnfilePITimer ( p->iPitimeID ); ReleaseP2Pmsg ( p ); }
+          for ( P2Pmsg *p : m_oP2PmsgPit )
+            { UnfilePITimer ( p->iPitimeID ); ReleaseP2Pmsg ( p ); }
+          m_oP2PmsgPit.clear ( );
 
           // Resources
           DeleteCriticalSection ( &m_oCSection );
@@ -909,9 +911,11 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
           s_uPitimeID++;
           return FilePITimer ( m_nThreadId );
         }
-      //  Keeps the queue sorted by deadline, equal deadlines first-set first:
-      //  the pump only ever looks at the head (PollTimer, GetTimer)
-      //  NOTES: Inserts after the LAST entry due no later than this one. The
+      //  Keeps the queue sorted by deadline, equal deadlines first-set first,
+      //  stored LAST-DUE FIRST: the next timer to fire is back(), the only one
+      //  the pump looks at (PollTimer, GetTimer). Refer m_oP2PmsgPit
+      //  NOTES: Inserts in front of every entry due no later than this one, so
+      //         it fires after them, and behind every entry due later. The
       //         loop used to test GetPrev(pos)'s element and then insert after
       //         pos - which GetPrev had already moved to the element BEFORE it,
       //         so every timer landed one place early. Worse, when the match was
@@ -923,44 +927,41 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
         SetTimer ( P2Pmsg *pP2Pmsg )
         {
           pP2Pmsg -> iPitimeID = MakeTimerID();
-          auto it = m_oP2PmsgPit.end();
-          while ( it != m_oP2PmsgPit.begin() &&
-                  (*std::prev(it))->iPitime > pP2Pmsg->iPitime )
-            --it;
+          const __int64 iDue = pP2Pmsg -> iPitime;
+          auto it = std::partition_point ( m_oP2PmsgPit.begin(), m_oP2PmsgPit.end(),
+                                           [iDue] ( const P2Pmsg *p ) { return p->iPitime > iDue; } );
           m_oP2PmsgPit.insert ( it, pP2Pmsg );
           return pP2Pmsg->iPitimeID;
         }
       P2Pmsg*
         KillTimer ( UINT uPitimerID )
         {
-          for ( auto it = m_oP2PmsgPit.begin(); it != m_oP2PmsgPit.end(); ++it )
-          {
-            P2Pmsg *pP2Pmsg = *it;
-            if ( pP2Pmsg->iPitimeID != uPitimerID )
-              continue;
-            m_oP2PmsgPit.erase ( it );
-            UnfilePITimer ( uPitimerID );
-            return pP2Pmsg;            // Killed
-          }
-          return 0;                    // Not located
+          auto it = std::find_if ( m_oP2PmsgPit.begin(), m_oP2PmsgPit.end(),
+                                   [uPitimerID] ( const P2Pmsg *p ) { return p->iPitimeID == uPitimerID; } );
+          if ( it == m_oP2PmsgPit.end() )
+            return 0;                  // Not located
+          P2Pmsg *pP2Pmsg = *it;
+          m_oP2PmsgPit.erase ( it );
+          UnfilePITimer ( uPitimerID );
+          return pP2Pmsg;              // Killed
         }
     __int64
         PollTimer ( )
         {
           if ( m_oP2PmsgPit.empty() )
             return 0xFFFFFFFF;
-          return m_oP2PmsgPit.front()->iPitime - P2PtimerNowMs();
+          return m_oP2PmsgPit.back()->iPitime - P2PtimerNowMs();
         }
       P2Pmsg*
         GetTimer ( )
         {
           //  Only after PollTimer said due, so never on an empty queue (CList's
-          //  RemoveHead asserted on one; front() would be undefined)
+          //  RemoveHead asserted on one; back() would be undefined)
           ASSERT ( !m_oP2PmsgPit.empty() );
           if ( m_oP2PmsgPit.empty() )
             return 0;
-          P2Pmsg *pP2Pmsg = m_oP2PmsgPit.front();
-          m_oP2PmsgPit.pop_front();
+          P2Pmsg *pP2Pmsg = m_oP2PmsgPit.back();
+          m_oP2PmsgPit.pop_back();
           UnfilePITimer ( pP2Pmsg->iPitimeID );
           return pP2Pmsg;
         }
@@ -1041,10 +1042,19 @@ ASSERT(pQue->m_nThreadId<pQue->m_pQueNext->m_nThreadId);
       P2Pmsg          *m_pP2Pmsg;
       //  std containers since the MFC -> std substitution
       //  (MFC_COLLECTIONS_PLAN.md, stage 6); all three under m_oCSection, as
-      //  before. The timer queue is a std::list: SetTimer inserts mid-queue
-      //  and KillTimer erases from it
+      //  before.
+      //  m_oP2PmsgPit, the timer queue, is a std::vector sorted LAST-DUE FIRST
+      //  (refer SetTimer): the timer that fires next is back(), so GetTimer is
+      //  a pop_back. It was a std::list at first; the Phase 4 bench
+      //  (bench/mfcstd/RESULTS.md) measured that 16-22% slower than MFC's
+      //  CList on Windows at every depth, because std::list allocates a node
+      //  per insert and frees it per erase where CList recycles its own. A
+      //  vector allocates only to grow, and a pump's timers are few (the cap
+      //  is 1024), so the move on a mid-queue insert or erase is a short
+      //  memmove of pointers. The reserve in the constructor covers the usual
+      //  depth without any allocation at all
       std::deque<P2Pmsg*>  m_oP2PmsgQue;
-      std::list<P2Pmsg*>   m_oP2PmsgPit;
+      std::vector<P2Pmsg*> m_oP2PmsgPit;
       std::deque<P2PsigID> m_oP2PsigQue;
 };
 typedef P2PSafePtr<P2PmsgPump> SP2PmsgPump;
@@ -7839,12 +7849,20 @@ typedef struct
     DWORD         dwNotifications;     // Registered Notifications.
 } P2PeventSink;
 //  The registered sinks, in registration order (EnumP2PeventSink's order).
-//  NOTES: A std::list, as the CList was, because PerformP2PeventNotn calls a
-//         sink's callback synchronously in mid-walk, and that callback may
-//         create or close sinks. The walk takes the element and steps past it
-//         BEFORE using it -- what MFC's GetNext did -- and a list keeps every
-//         iterator but an erased node's valid, so the walk survives anything
-//         MFC's did.
+//  NOTES: A std::vector. It was a std::list at first, as the CList had been;
+//         the Phase 4 bench (bench/mfcstd/RESULTS.md) measured that 39-45%
+//         slower than MFC's CList on Windows with 1024 sinks: a node
+//         allocated per sink, scattered in memory, where CList recycles its
+//         nodes from blocks.
+//       : PerformP2PeventNotn calls a sink's callback synchronously in
+//         mid-walk, and that callback may create or close sinks, which moves
+//         a vector's elements. So the walk does what MFC's GetNext did --
+//         remembers the NEXT sink before using this one -- and finds that
+//         sink again afterwards, by identity, rather than trusting an index.
+//         A sink appended mid-walk is visited (as on the CList, unless the
+//         walk was already at the last sink: there GetNext's position was
+//         already NULL, and so is the remembered next sink here). A callback
+//         that closes the NEXT sink, undefined under MFC, ends the walk.
 //       : LATENT, AND NOT NEW: a callback that closes ITS OWN sink is unsafe
 //         in both builds, because PerformP2PeventNotn reads that sink's
 //         pTarget after the callback returns -- a use after free (in Debug,
@@ -7853,7 +7871,7 @@ typedef struct
 //         tree calls PerformP2PeventNotn today (refer its capacity note).
 //       : No longer extern "C". That declaration was a leftover: nothing in
 //         MSCS names the symbol, and the DLL never exported it.
-static std::list<P2PeventSink*> s_oListP2PeventSink;
+static std::vector<P2PeventSink*> s_oListP2PeventSink;
 
 void
 CalcP2PeventRegMask ( )
@@ -7899,11 +7917,9 @@ CleanupP2Pevent ( )
     s_nP2PeventSinkID  = 1;
 
     // Recover all P2PeventSink's
-    while ( !s_oListP2PeventSink.empty() )
-    {
-      delete s_oListP2PeventSink.front();
-      s_oListP2PeventSink.pop_front();
-    }
+    for ( P2PeventSink *pSink : s_oListP2PeventSink )
+      delete pSink;
+    s_oListP2PeventSink.clear ( );
     s_dwP2PeventRegMask = 0;
     //P2PeventSinkModal   = 0;
 }
@@ -7974,15 +7990,14 @@ CloseP2PeventSink ( P2PeventSinkID nSinkID )
     // Locate and drop nominated P2PeventSink
     // NOTES: Destruction will recursively call this object
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    for ( auto it = s_oListP2PeventSink.begin(); it != s_oListP2PeventSink.end(); )
+    auto itKeep = std::stable_partition ( s_oListP2PeventSink.begin(), s_oListP2PeventSink.end(),
+                                          [nSinkID] ( const P2PeventSink *p ) { return p->nSinkID != nSinkID; } );
+    for ( auto it = itKeep; it != s_oListP2PeventSink.end(); ++it )
     {
-      P2PeventSink *pP2PeventSink = *it;
-      if ( pP2PeventSink->nSinkID != nSinkID )
-      { ++it; continue; }
-      it = s_oListP2PeventSink.erase ( it );
-      delete pP2PeventSink;
+      delete *it;
       bResult = TRUE;
     }
+    s_oListP2PeventSink.erase ( itKeep, s_oListP2PeventSink.end() );
 
     // Simply
     CalcP2PeventRegMask ( );
@@ -8108,13 +8123,27 @@ PerformP2PeventNotn ( P2Pevent *pEvent )
 
     // Loop for all registered objects
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
-    for ( auto it = s_oListP2PeventSink.begin(); it != s_oListP2PeventSink.end(); )
+    //  NOTES: Remember the NEXT sink before using this one, as GetNext did,
+    //         and find it again by identity: the callback below may change the
+    //         list (refer the list's notes, including why it must not close
+    //         this very sink). iHint is where it was; it is still there unless
+    //         the list changed
+    P2PeventSink *pNext = s_oListP2PeventSink.empty() ? 0 : s_oListP2PeventSink.front();
+    size_t        iHint = 0;
+    while ( pNext )
     {
+      if ( iHint >= s_oListP2PeventSink.size() || s_oListP2PeventSink[iHint] != pNext )
+      {
+        auto itNext = std::find ( s_oListP2PeventSink.begin(), s_oListP2PeventSink.end(), pNext );
+        if ( itNext == s_oListP2PeventSink.end() )
+          break;                       // the next sink was closed: walk ends
+        iHint = (size_t)( itNext - s_oListP2PeventSink.begin() );
+      }
+
       // Filter notifications
-      // NOTES: Step past the sink before using it, as GetNext did: the
-      //        callback below may change the list (refer the list's notes,
-      //        including why it must not close this very sink)
-      pP2PeventSink = *it++;
+      pP2PeventSink = pNext;
+      pNext = iHint + 1 < s_oListP2PeventSink.size() ? s_oListP2PeventSink[iHint + 1] : 0;
+      iHint++;
       if ( (pP2PeventSink->dwNotifications&(1<<eClass)) == 0 )
         continue;
       nNotn++;
