@@ -556,21 +556,29 @@ static bool PumpSpinStatsOn ( )
 class P2PmsgPumpRegistry
 {
   public:
+    //  CMap's contract, kept: a miss returns FALSE and leaves rpPump alone.
     BOOL
       Lookup ( DWORD_PTR nKey, P2PmsgPump*& rpPump ) const
       { std::shared_lock<std::shared_mutex> oLock ( m_oLock );
-        return m_oMap.Lookup ( nKey, rpPump ); }
+        const auto it = m_oMap.find ( nKey );
+        if ( it == m_oMap.end ( ) )
+          return FALSE;
+        rpPump = it->second;
+        return TRUE; }
     void
       SetAt ( DWORD_PTR nKey, P2PmsgPump* pPump )
       { std::unique_lock<std::shared_mutex> oLock ( m_oLock );
-        m_oMap.SetAt ( nKey, pPump ); }
+        m_oMap[nKey] = pPump; }
     BOOL
       RemoveKey ( DWORD_PTR nKey )
       { std::unique_lock<std::shared_mutex> oLock ( m_oLock );
-        return m_oMap.RemoveKey ( nKey ); }
+        return m_oMap.erase ( nKey ) != 0; }
   private:
+    //  std::unordered_map since the MFC -> std substitution
+    //  (MFC_COLLECTIONS_PLAN.md, stage 3): the table was already private to
+    //  this class, so nothing outside it changed.
     mutable std::shared_mutex                              m_oLock;
-    CMap<DWORD_PTR, DWORD_PTR, P2PmsgPump*, P2PmsgPump*>   m_oMap;
+    std::unordered_map<DWORD_PTR, P2PmsgPump*>             m_oMap;
 };
 static P2PmsgPumpRegistry                                   s_ThreadID_P2PmsgPump;
 static CRITICAL_SECTION                                     s_oCSectionP2PmsgPump;
