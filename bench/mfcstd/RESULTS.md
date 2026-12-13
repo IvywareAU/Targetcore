@@ -485,6 +485,12 @@ New side: Targetcore `mfc-to-std` `c30e4f9` (pooled hub connection lists, `bca6f
 Windows `results-20261213-2337`, 100/100 runs exit 0. Linux `linux-r7-20261213-2348`, all runs complete,
 TSan on the new side 0 reports.
 
+CORRECTION (2026-12-14): the Linux column of this round did NOT measure that code. `run_linux.sh` checks
+out `origin/mfc-to-std` from the git bundles on the VM, and those were not refreshed after the two
+fast-forwards, so its new side was Targetcore `c65697d` with Msgcore `423f3b8` (its `sides.json` says so):
+neither fix. Round 6's Linux run did build the fixes (`0dbdf3d` + `31ed308`, the same code as round 7) and
+stands as their Linux measurement. The Windows column is correct.
+
 | case | Windows | Linux |
 |---|---|---|
 | `sink_enum` / `sink_churn` | **-32 .. -64%** | **-28 .. -80%** |
@@ -507,3 +513,70 @@ TSan on the new side 0 reports.
   `std::deque` middle inserts. Remedy: Phase 5 step 2, a ring queue for the send queue and the pump message
   queue (`mfc-to-std-ringque`), measured in round 8.
 - `attr_read` +1.6 .. +3.0% on Windows in every round, separated in most; small and stable.
+
+## Round 8: RingQue for the send queue and the pump message queue (2026-12-14)
+
+### What changed
+
+Branch `mfc-to-std-ringque`, `76d6149` on top of `28b891a`, not adopted. `RingQue<T>` (new `RingQue.h`): a
+double-ended queue in one power-of-two ring buffer (a `std::vector`, a head index and a count). A middle
+insert or erase moves only the shorter side, by one slot. It replaces `std::deque` in `P2PeerCon::m_oMsgQue`,
+the connection's send queue, which inserts mid-queue for urgent and handshake posts (round 7's
+`con_sendq_post` mixed N=64 +11.6% SLOWER), and in the pump's `m_oP2PmsgQue`. `m_oP2PsigQue` stays a deque.
+Checks: a fuzz test against `std::deque` (300 x 20000 operations, /W4 clean); Release build rc=0, the same 29
+warnings; exports identical (1119); the Targetcore suite 219/1290 PASS; the 10 mesh harnesses rc=0.
+
+### Results
+
+Three comparisons: RingQue against the released code (the usual round), and on Windows RingQue against
+`mfc-to-std` itself (`28b891a`, both sides on Msgcore `31ed308`), which isolates what RingQue changes.
+
+- Windows `results-20261214-0011` (`round8/windows.*`), released vs RingQue: 100/100 runs exit 0.
+- Linux `linux-r8-20261214-0023` (`round8/linux.*`), released vs RingQue: all runs complete, TSan 0 reports.
+  Its Msgcore was `423f3b8` (the stale bundle, see the round 7 correction), not `31ed308`; that changes
+  only the Msgcore heap registry, which none of the queue cases touches.
+- Windows `results-20261214-0214` (`round8/windows-vs-mfc-to-std.*`), `mfc-to-std` vs RingQue: 100/100
+  runs exit 0. (A first attempt, `results-20261214-0045`, was killed for low memory after 3 runs.)
+
+| case | Windows vs released | Windows vs `mfc-to-std` | Linux vs released |
+|---|---|---|---|
+| `con_sendq_post` mixed N=64 | +3.7% within (round 7: **+11.6% SLOWER**) | -1.6% within | +0.8% within |
+| `con_sendq_post` mixed N=1024 | +1.5% within | -3.3% within | +0.7% within |
+| `con_sendq_post` normal N=64 / 1024 | -6.7% / -6.1% within | **-9.9%** / -7.6% within | -10.2% within / **-11.2%** |
+| `pump_post` N=64 / N=1024 | +3.4% / -0.5% within (round 7: +9.2% / +3.5%) | **-10.5%** / -4.1% within | +1.0% / +1.7% within |
+| `pump_cycle` | within | -1.4 .. -1.7% within | **-54 .. -58%** |
+| `sink_churn` N=64 | **-53.2%** | **-9.3%** | **-28.7%** |
+| `sink_enum` N=64 | -8.8% within (round 7: **-32.2%**) | **+32.7% SLOWER** | **-45.2%** |
+| `sink_enum` N=1024 | **-37.8%** (round 7: **-60.7%**) | **+65.4% SLOWER** | **-80.0%** |
+| everything else | as round 7 | within | as round 7, nothing slower |
+
+- Nothing is slower than the released code on either platform. The send queue's mixed case, the reason for
+  RingQue, no longer separates (+3.7%), but against `mfc-to-std` it moves only -1.6% (within spread): part
+  of the change from round 7 is run-to-run variance, which rounds 5-7 already showed for that case.
+- RingQue's own gains, against `mfc-to-std`: posting to a pump -10.5% at N=64, single-priority sends -9.9%.
+- `sink_enum` lost its round 6-7 gain on Windows: 290k -> 451k ns at N=1024. The sink code is untouched by
+  RingQue. A sinks-only A/B (20 runs per side, `mfcstd_bench sinks`, alternating) repeated it: N=1024
+  280k -> 451k (+60.9%), N=64 1618 -> 2174 (+34.3%), ranges apart, 40/40 exit 0. Linux is unaffected.
+
+### The sink_enum slowdown is code placement, not RingQue
+
+`EnumP2PeventSink` compiles to the SAME instructions in both DLLs (dumpbin); only its address differs, by
+0x170 bytes, because RingQue changes the size of code linked before it. Its inner loop starts 16 bytes into
+a 64-byte block in `mfc-to-std` (fast, 290k ns) and at the start of one with RingQue (slow, 450k); the round
+2-3 build, whose `sink_enum` was also about 450k, had it at the start of a block as well. The CPU is an
+i7-8700 (Coffee Lake), where a small loop's alignment against 32/64-byte boundaries changes how it is
+decoded and fetched. The sinks-only run creates no pump, so RingQue's ring is never even allocated there.
+
+Test: RingQue with 16 one-byte NOPs at the top of `EnumP2PeventSink` (branch `mfc-to-std-ringque-pad`,
+`ad3a14a`, EXPERIMENT, not for merge), which moved the loop 19 bytes. Sinks-only, three builds rotated, 43
+runs (stopped early, about 14 per build), all exit 0:
+
+| case | `mfc-to-std` | RingQue | RingQue + NOPs |
+|---|---|---|---|
+| `sink_enum` N=1024 | 278k | 446k (**+60.4% SLOWER**) | 278k (-0.1% within) |
+| `sink_enum` N=64 | 1577 | 2140 (**+35.7% SLOWER**) | 1602 (+1.6% within) |
+| `sink_churn` N=64 / 1024 | 141 / 1662 | -8.0% / -0.4% within | **-9.7%** / -1.9% within |
+
+Moving the loop restores `sink_enum` fully. So the Windows `sink_enum` figure has two states set by where
+the linker happens to place this function: the round 6-7 gain (-60% vs CList) was the lucky placement, and
+rounds 2-5 and 8 (-37%) the other. Either way the std side beats CList. It is not a cost of RingQue.
