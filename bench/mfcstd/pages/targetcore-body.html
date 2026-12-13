@@ -1,0 +1,29 @@
+<section class="band alt" id="read"><div class="wrap read"><div>{READ}</div><div><h2>What the rounds are</h2><ul class="rounds">
+<li><b>Round 1: drop-in</b>Every <code>CList</code> and <code>CMap</code> in Targetcore was replaced by its closest standard container: <code>std::list</code>, <code>std::unordered_map</code>, <code>std::deque</code> or <code>std::vector</code>. Nothing else changed.</li>
+<li><b>Round 2: the two slow containers rebuilt</b>The pump timer queue and the event sink list were rewritten on <code>std::vector</code>. Every other container stayed as in round 1. Windows ran this round twice; the second run added the pump queue and send queue cases and is the one shown as <b>final</b>. The raw results file it as round 3.</li>
+<li><b>In progress: pooled connection lists</b>The hub connection lists with their nodes drawn from a <code>std::pmr</code> pool. Written, not yet measured.</li></ul></div></div></section>
+
+<section class="band" id="why"><div class="wrap"><h2>Why the drop-in failed: MFC recycles list nodes, <code>std::list</code> asks the heap every time</h2>
+<p>In round 1 the timer queue was 16–22% slower on Windows even with only 16 timers queued, and the sink list up to 45% slower. A cost that shows with 16 entries is paid on every operation, not per entry walked.</p>
+<div class="mech"><div><b>MFC <code>CList</code></b><div class="cells"><i></i><i></i><i></i><i></i><i class="e"></i><i></i><i></i><i class="e"></i><i></i><i></i></div><p>Nodes come from blocks of 10 (<code>CPlex</code>). A removed node goes on a free list and the next insert takes it back. In steady use there is no heap call, and neighbouring nodes sit side by side in memory.</p></div>
+<div><b><code>std::list</code> on the MSVC runtime</b><div class="cells"><i class="h"></i><i class="e"></i><i class="e"></i><i class="h"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="h"></i><i class="e"></i><i class="h"></i></div><p>Every insert is an <code>operator new</code> and every erase an <code>operator delete</code>, each a call into the process heap. Nodes land wherever the heap puts them, so long walks miss the cache more often.</p></div></div>
+<p>Linux did not show it because the shim's <code>CList</code> already allocated one node at a time: both sides paid the same.</p></div></section>
+
+<section class="band alt" id="tried"><div class="wrap"><h2>Because the drop-in failed, each slow container got a different design</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Container</th><th>Drop-in on Windows</th><th>Tried instead</th><th>Result on Windows</th></tr></thead><tbody>
+<tr><td>Pump timer queue</td><td><code>std::list</code>: 116–122% of MFC</td><td><code>std::vector</code> kept sorted with the last deadline first, so the next timer is <code>back()</code> and firing it is <code>pop_back()</code>. Equal deadlines still fire in the order they were set.</td><td class="f">90–96%: adopted</td></tr>
+<tr><td>Event sink list</td><td><code>std::list</code>: 114–145%</td><td><code>std::vector</code>. The notification walk remembers the next sink and finds it again by identity, so a callback can still close sinks, including the next one.</td><td class="f">36–85%: adopted</td></tr>
+<tr><td>Hub connection lists</td><td><code>std::list</code>: 87–95%, already faster</td><td><code>std::pmr::list</code> on a per-hub pool, to recover MFC's node reuse as well</td><td class="n">Being measured</td></tr>
+<tr><td>Pump message queue</td><td><code>std::deque</code>: 111% posting at depth 64</td><td>A small ring buffer, if 77 ns is worth it</td><td class="n">Optional</td></tr>
+<tr><td>Pump registry</td><td><code>std::unordered_map</code>: 118–121% with 4 threads</td><td>Profile the locked section before changing the locking</td><td class="s">Open</td></tr>
+</tbody></table></div>
+<p>Both adopted designs passed the full Windows suite (219 cases, 1,290 checks), the timer tests, ten multi-process mesh harnesses, and a new harness that closes sinks from inside their own callbacks.</p></div></section>
+
+<section class="band" id="cases"><div class="wrap"><h2>Every Targetcore case, one by one</h2><p>Grouped by the container it exercises. Each case keeps the same name everywhere on this page. Click a case to see what one operation is.</p>{CASES}</div></section>
+
+<section class="band alt" id="lessons"><div class="wrap"><h2>What we would tell anyone doing the same migration</h2><div class="steps">
+<div><b>Measure against the real thing</b><p>The Linux shim hid the Windows regression completely. Compare against the container you are leaving, on the platform where it lives.</p></div>
+<div><b>Watch allocation, not big-O</b><p>Every list regression here was a heap call per operation: the same algorithm with a different allocator.</p></div>
+<div><b>Try a vector first</b><p>Both fixes were vectors. A list earns its place only when references must survive changes that a careful walk cannot handle.</p></div>
+<div><b>Change one thing at a time</b><p>Each round changed one set of containers, so each result has one cause.</p></div></div></div></section>
+{METHOD}

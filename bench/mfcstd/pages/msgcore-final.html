@@ -1,0 +1,9 @@
+<section class="band" id="final"><div class="wrap"><h2>Final figures: the best container for each place</h2>
+<p>Round 6 measured the whole best set together on both platforms: the Msgcore containers below with the Targetcore set on top. Negative is faster than MFC. <b>Same</b> means the runs overlapped, so the difference does not count. No Msgcore container case was separated slower on either platform.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Container</th><th>MFC was</th><th>Best replacement</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
+<tr><td>Heap allocation registry</td><td><code>CMap</code></td><td>open-addressing set in one <code>std::vector</code></td><td class="f">list append and fill/drain same; fill/drain at 512 −4%</td><td class="f">−11 to −14%</td></tr>
+<tr><td>Trigger registry</td><td><code>CMap</code> of <code>CList</code></td><td><code>std::unordered_map</code> of <code>std::list</code></td><td class="n">same</td><td class="n">same</td></tr>
+<tr><td>Path splitter</td><td><code>CList</code></td><td><code>std::vector</code></td><td class="n">same</td><td class="f"><code>rootpath</code> −3 to −6%</td></tr>
+<tr><td>Reading a received message</td><td colspan="2">no registry involved</td><td class="n">same</td><td class="n">same</td></tr>
+</tbody></table></div>
+<p><b>Still open.</b> Creating and destroying a manager through the C API was 3.5% slower on Windows in round 6 only, on a path neither fix touches; it is treated as noise until it repeats.</p></div></section>

@@ -1,0 +1,14 @@
+<section class="band" id="final"><div class="wrap"><h2>Final figures: the best container for each place</h2>
+<p>Round 6 measured the whole best set together on both platforms: every container below, plus Msgcore's open-addressing heap registry. Negative is faster than MFC. <b>Same</b> means the runs overlapped, so the difference does not count. No case was separated slower on either platform.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Container</th><th>MFC was</th><th>Best replacement</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
+<tr><td>Pump timer queue</td><td><code>CList</code></td><td><code>std::vector</code>, sorted last deadline first</td><td class="f">same; set at 250 timers −7%</td><td class="n">same (−9 to −24%)</td></tr>
+<tr><td>Event sink list</td><td><code>CList</code></td><td><code>std::vector</code></td><td class="f">−32 to −63%</td><td class="f">−28 to −80%</td></tr>
+<tr><td>Hub connection lists</td><td><code>CList</code></td><td><code>std::pmr::list</code> on a per-hub pool</td><td class="f">walk −12 to −13%; connect and close same</td><td class="f">walk at 64 connections −19%; connect and close same</td></tr>
+<tr><td>Connection snapshot</td><td><code>CList</code></td><td><code>std::vector</code></td><td class="n">same</td><td class="n">same</td></tr>
+<tr><td>Hub registry</td><td><code>CMap</code></td><td><code>std::unordered_map</code></td><td class="f">4 threads −17%; 1 thread same</td><td class="n">same</td></tr>
+<tr><td>Pump registry</td><td><code>CMap</code></td><td><code>std::unordered_map</code></td><td class="n">same (−1 to −8%)</td><td class="n">same (+7 to +8%)</td></tr>
+<tr><td>Pump message queue</td><td><code>CList</code></td><td><code>std::deque</code></td><td class="n">same; post at 64 queued +17% median</td><td class="f">cycle −56% at 1,024; post same</td></tr>
+<tr><td>Connection send queue</td><td><code>CList</code></td><td><code>std::deque</code></td><td class="f">take-next −17% at 1,024; rest same</td><td class="f">take-next −42 to −45%</td></tr>
+<tr><td>Whole stack</td><td></td><td></td><td class="n">same, within ±1%</td><td class="n">same</td></tr>
+</tbody></table></div>
+<p><b>Still open.</b> Windows posting to a pump with 64 messages queued has a median 17% above MFC: within spread this round, but separated (+11%) in round 3; MSVC's <code>std::deque</code> allocates on every second push. The pump registry under four threads was 17–21% slower in rounds 1–3 and is within spread now. One Windows run of the pooled connection lists lost a connection during setup; it did not happen again in 140 further runs, 60 of them full benchmark runs, so it is treated as a one-off.</p></div></section>

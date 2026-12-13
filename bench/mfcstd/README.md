@@ -64,3 +64,10 @@ libraries: Phase 3 changed exported class layouts (Targetcore) and one exported 
 - `mfcstd_bench` counts allocations only inside the bench exe on Windows (`perf_common.h`).
 - On Windows each side is a sibling pair of worktrees, `MSCS\_p4\<side>\Msgcore` and
   `MSCS\_p4\<side>\Targetcore`, so each side's Targetcore compiles against its own Msgcore headers.
+
+## Report pages
+
+`performance.html` (Targetcore) and `performance-msgcore.html` (Msgcore) are generated: do not edit them
+by hand. Run `python bench/mfcstd/pages/make_pages.py`. It reads `results/round*/{windows,linux}.csv` and
+the hand-written parts in `pages/` (`page.css`, `*-final.html`, `*-body.html`). To add a round, add its
+CSVs and a key in `ROUNDS`, then name that key in the series the charts use.
