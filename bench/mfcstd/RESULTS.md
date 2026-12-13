@@ -1,8 +1,9 @@
 # Phase 4 results: MFC containers vs std containers
 
 How to run the comparison is in `README.md`, in this folder. This file records what the runs found.
-Raw output: `results/round1/` (round 1, both platforms) and `results/round2/` (round 2, after the
-two fixes described below).
+Raw output: `results/round1/` (both platforms), `results/round2/` (timer queue and sink list on
+`std::vector`, both platforms, Linux with the two new cases) and `results/round3/` (Windows again,
+with the new cases).
 
 ## Round 1 (2026-12-13)
 
@@ -151,6 +152,161 @@ sides pay the same.
 The proposal is to switch the timer queue and the sink list to `std::vector`, which does not
 allocate per operation, and to rerun.
 
-## Round 2: timer queue and sink list on `std::vector`
+## Round 2: timer queue and sink list on `std::vector` (2026-12-13)
 
-See the section below once it has run.
+### What changed
+
+New side: Targetcore `b675359` (Windows) and `c65697d` (Linux; it is `b675359` plus two new bench
+cases, and the library code is the same). Old side and Msgcore as in round 1.
+
+- **Pump timer queue** (`P2PmsgPump::m_oP2PmsgPit`): a `std::vector<P2Pmsg*>` sorted last due
+  first, so the next due timer is `back()` and firing it is `pop_back()`. `SetTimer` finds its
+  place with `std::partition_point`, so timers with equal deadlines still fire in the order they
+  were set. `KillTimer` is `find_if` + `erase`. The constructor reserves 16.
+- **Event sink list** (`s_oListP2PeventSink`): a `std::vector<P2PeventSink*>`. The notification
+  walk keeps the `GetNext` behaviour: it remembers the next sink, finds it again by identity (with
+  the old index as a hint), and stops if a callback closed it. `CloseP2PeventSink` uses
+  `stable_partition`, so the order of the remaining sinks is unchanged.
+
+Verified before the run:
+- Windows build, export diff, and the suite: 219 cases / 1290 checks.
+- The timer test: 7/7.
+- Ten mesh harnesses.
+- A new sink-walk harness that closes sinks from inside callbacks, including closing the next sink.
+
+### Two new bench cases
+
+`mfcstd_bench` gained the two `std::deque` users that round 1 did not measure.
+
+| case | what one op is | container |
+|---|---|---|
+| `pump_post` | `PostP2Pmsg` of one message to a pump that is not draining (N = queue depth) | pump message queue `m_oP2PmsgQue`, MFC `CList` -> `std::deque` |
+| `pump_cycle` | one message out of the queue through `FlushP2Pmsg` | ditto |
+| `con_sendq_post` | queue one message on a connection's send queue. `normal` = all one priority (append); `mixed` = uniform priorities (sorted insert) | `P2PeerMsgDeque`, MFC `CList` -> `std::deque` |
+| `con_sendq_get` | take the next message off the send queue | ditto |
+
+On Windows, `pump_cycle` and `pump_post` mostly measure the Windows message pump and the event
+handshake (about 0.7-2.6 µs an op), so the container is a small part of the number. On Linux the
+event shim is cheaper, so the container shows more.
+
+### Windows, round 2 (`b675359`) and round 3 (`c65697d`, with the new cases)
+
+Two independent 10-run rounds of the same library code. Rows marked `-` were not in round 2.
+
+| case | param | round 2 old -> new | delta | verdict | round 3 old -> new | delta | verdict |
+|---|---|---|---|---|---|---|---|
+| timer_set | D=16 | 287.5 -> 306.2 | +6.5% | within spread | 306.2 -> 290.6 | -5.1% | within spread |
+| timer_set | D=250 | 358.8 -> 334.6 | -6.7% | within spread | 353.6 -> 331.6 | -6.2% | within spread |
+| timer_kill | D=16 | 162.5 -> 175.0 | +7.7% | within spread | 171.9 -> 165.6 | -3.6% | within spread |
+| timer_kill | D=250 | 224.2 -> 197.8 | -11.8% | within spread | 221.4 -> 199.4 | -9.9% | within spread |
+| sink_enum | N=0 | 1.6 -> 2.1 | +27% (0.5 ns) | new SLOWER | 1.6 -> 1.6 | 0.0% | within spread |
+| sink_enum | N=64 | 2438 -> 2189 | -10.2% | **new faster** | 2523 -> 2140 | -15.2% | **new faster** |
+| sink_enum | N=1024 | 739157 -> 459273 | -37.9% | **new faster** | 712051 -> 450962 | -36.7% | **new faster** |
+| sink_churn | N=0 | 125.0 -> 80.9 | -35.3% | **new faster** | 124.6 -> 80.8 | -35.1% | **new faster** |
+| sink_churn | N=64 | 301.9 -> 133.0 | -55.9% | **new faster** | 298.3 -> 133.8 | -55.1% | **new faster** |
+| sink_churn | N=1024 | 4746 -> 1720 | -63.8% | **new faster** | 4666 -> 1679 | -64.0% | **new faster** |
+| hub_exists | H=32,T=1 | 35.3 -> 23.9 | -32.4% | within spread | 35.6 -> 23.8 | -33.2% | **new faster** |
+| hub_exists | H=32,T=4 | 336.5 -> 290.6 | -13.6% | **new faster** | 316.4 -> 291.9 | -7.7% | within spread |
+| hub_in_process | H=32,T=4 | 504.6 -> 480.0 | -4.9% | within spread | 484.8 -> 494.5 | +2.0% | within spread |
+| pump_exists | H=32,T=1 | 42.9 -> 40.3 | -6.0% | within spread | 43.6 -> 40.3 | -7.5% | **new faster** |
+| pump_exists | H=32,T=4 | 441.8 -> 526.0 | +19.1% | **new SLOWER** | 425.9 -> 500.2 | +17.5% | within spread |
+| con_enum | K=16 | 467.0 -> 424.9 | -9.0% | **new faster** | 458.2 -> 414.9 | -9.4% | within spread |
+| con_enum | K=64 | 4150 -> 3594 | -13.4% | **new faster** | 3878 -> 3502 | -9.7% | within spread |
+| con_retain, con_churn | | | -0.3 .. +0.9% | within spread | | -1.3 .. +0.9% | within spread |
+| pump_post | N=64 | - | | | 693.0 -> 770.3 | +11.2% | **new SLOWER** |
+| pump_post | N=1024 | - | | | 800.2 -> 828.0 | +3.5% | within spread |
+| pump_cycle | N=64 / 1024 | - | | | 2593 / 2629 -> 2645 / 2649 | +2.0% / +0.8% | within spread |
+| con_sendq_post | normal, N=64 / 1024 | - | | | 118.0 / 125.4 -> 117.2 / 122.7 | -0.7% / -2.2% | within spread |
+| con_sendq_post | mixed, N=64 / 1024 | - | | | 2520 / 42121 -> 2601 / 43252 | +3.2% / +2.7% | within spread |
+| con_sendq_get | normal, N=64 / 1024 | - | | | 21.9 / 22.6 -> 18.8 / 18.8 | -14.3% / -16.5% | within / **new faster** |
+| con_sendq_get | mixed, N=64 / 1024 | - | | | 23.4 / 22.4 -> 18.8 / 19.0 | -20.0% / -15.0% | within / **new faster** |
+
+All 100 runs of each round exited 0.
+
+**Results:**
+- The timer regression is gone: every timer row is within spread, and at depth 250 the vector is
+  about 6-12% faster.
+- The sink list went from up to 45% slower to 35-64% faster. The 0.5 ns at N=0 came and went
+  between rounds.
+- `pump_exists` at T=4 is 17-19% slower in both rounds (separated in one). This is the stage 3
+  pump registry (`std::unordered_map` under its lock) with four threads contending. T=1 is 6-8%
+  faster, so the lookup itself is not slower. Under contention the extra time is spent holding
+  the lock. Round 1 showed the same +21%.
+- `pump_post` N=64 is 11% slower (77 ns). The likely cause is the MSVC `std::deque`, which holds
+  two pointers per 16-byte block, so it allocates a block every second push. MFC's `CList` took
+  nodes from blocks of 10. At N=1024 the push is cheaper relative to the rest and the difference
+  is within spread. Linux (libstdc++ uses 512-byte blocks) shows no difference.
+- The send queue is equal on post. Taking a message off it is 15-20% faster (`pop_front` on a
+  deque versus `RemoveHead` on a `CList`). A mixed-priority post is a linear sorted insert on both
+  sides, so it costs the same O(N) on both.
+
+### Linux, round 2 (`c65697d`, with the new cases)
+
+| case | param | old -> new | delta | verdict |
+|---|---|---|---|---|
+| timer_set | D=16 / 250 | 743.7 / 583.1 -> 469.5 / 715.1 | -36.9% / +22.6% | within spread (noisy) |
+| timer_kill | D=16 / 250 | 327.2 / 507.9 -> 286.5 / 588.7 | -12.5% / +15.9% | within spread |
+| sink_enum | N=64 / 1024 | 2631 / 1432476 -> 1546 / 280431 | -41.2% / -80.4% | **new faster** |
+| sink_churn | N=64 / 1024 | 365.0 / 9663 -> 265.6 / 1938 | -27.2% / -79.9% | **new faster** |
+| sink_enum, sink_churn | N=0 | 9.8 / 198.9 -> 13.3 / 273.9 | +36% / +38% | within spread |
+| hub_exists | H=32,T=4 | 478.2 -> 509.7 | +6.6% | **new SLOWER** |
+| pump_exists | H=32,T=4 | 705.9 -> 785.4 | +11.3% | **new SLOWER** |
+| pump_post | N=64 / 1024 | 2299 / 2411 -> 2202 / 2348 | -4.2% / -2.6% | within spread |
+| pump_cycle | N=64 / 1024 | 68.2 / 80.5 -> 27.5 / 36.7 | -59.6% / -54.4% | **new faster** |
+| con_sendq_post | normal, N=1024 | 335.1 -> 296.7 | -11.5% | **new faster** |
+| con_sendq_post | mixed, N=64 / 1024 | 14797 / 231184 -> 14601 / 230276 | -1.3% / -0.4% | within spread |
+| con_sendq_get | N=64 / 1024, both mixes | 86-93 -> 50-52 | -41 .. -45% | **new faster** (3 of 4 separated) |
+| con_enum | K=64 | 7566 -> 6868 | -9.2% | within spread |
+| everything else in `mfcstd` | | | -10.9 .. +8.4% | within spread |
+
+TSan, new side: **0 reports**.
+
+On Linux, the vectors and deques win clearly over the shim's per-node `CList`. The T=4
+registry lookups separate again by 7-11%, as in round 1. Four lookup threads share four VM cores
+with the hubs' own threads, so these rows show lock contention, not lookup speed. Single-thread
+lookups are within spread.
+
+### End to end, rounds 2 and 3
+
+- `perf_fanout` and `msgstore_bench`: within spread on both platforms in every round, apart from
+  `rootpath`, which is 3-6% **faster** on Linux (separated in round 2) and within spread on Windows
+  in round 3. Round 1 had it +4.9% on Windows. `perf_fanout all_round` C=64 was +10.4% on Windows
+  in round 3, within spread (wide).
+- `msgcore_bench` on Windows. Msgcore is the same commit in all three rounds, so these rows repeat:
+
+| case | param | round 1 | round 2 | round 3 | Linux r1 / r2 |
+|---|---|---|---|---|---|
+| list_append | 64 | +9.9% within | +10.5% within | **+8.8% SLOWER** | -2.1% / -3.4% |
+| list_append | 512 | +5.2% within | +5.8% within | +3.9% within | -1.1% / -2.7% |
+| list_fill_drophead | 64 | **+8.6% SLOWER** | **+8.4% SLOWER** | +7.9% within | -1.8% / -2.6% |
+| list_fill_drophead | 512 | +3.2% within | +3.4% within | +1.5% within | -2.2% / -3.0% |
+| attr_read | 8 | +3.0% within | **+3.1% SLOWER** | +3.0% within | 0.0% / -0.7% |
+| fieldref_write | 1..512 | -3.9 .. -5.7% (8: **faster**) | -4.5 .. -4.8% (1: **faster**) | -4.6 .. -5.1% (1, 8, 64: **faster**) | |
+| lookup_alt, handler_read, vect_walk | | | | -4 .. +1.4% | |
+
+  The `list_*` rows are consistently about 30 ns an operation slower on Windows only. The likely
+  cause is Msgcore Phase 2 (`36a2e74`, `MsgVBHeap.cpp`):
+  - Every SYS-heap allocation now inserts into `std::unordered_set` (`pAllocSet`, line 5402), and
+    every free erases from it (line 4336). Each of those is a node `new` or `delete`.
+  - Every free also bumps `std::unordered_map pGenerations` (line 4371).
+  - MFC's `CMap` took its associations from `CPlex` blocks and kept a free list.
+
+  This is the same allocator cause as the round-1 timer queue. On Linux the shim's `CMap` already
+  allocated per node, so Linux shows nothing. Not yet proven by a profile.
+
+## Decision input after three rounds
+
+| container | Windows | Linux | status |
+|---|---|---|---|
+| Timer queue -> `vector` (sorted, last due first) | within spread, deep queues 6-12% faster | within spread | **fixed by round 2** |
+| Event sink list -> `vector` | 35-64% faster | 27-80% faster | **fixed by round 2, now a gain** |
+| Hub connection lists (stage 7), snapshot (stage 8), connection registries (stage 4) | equal or 9-13% faster | equal or 9% faster | adopt |
+| Hub registry `unordered_map` (stage 5) | single thread up to 33% faster, T=4 within | T=4 +7% (contention) | adopt |
+| Pump registry `unordered_map` (stage 3) | T=1 faster, **T=4 +17-21% in all rounds** | T=4 +10-11% | adopt, follow-up: shorten the locked section |
+| Pump message queue `deque` | **pump_post N=64 +11%**, cycle equal | 54-60% faster on cycle | adopt, follow-up: a ring buffer or reserved storage on MSVC |
+| Send queue `P2PeerMsgDeque` | post equal, get 15-20% faster | get 41-45% faster | adopt |
+| Msgcore heap registries (Phase 2) | **list ops +4-10% on Windows** | equal or faster | adopt with a follow-up: pool the node allocation (`pmr`) or replace the alloc set |
+| Path splitter (Phase 2/3) | within spread | 3-6% faster | adopt |
+
+No `perf_fanout` or `msgstore_bench` case separated slower in any round. The only end-to-end
+rows that did are the Msgcore `list_*` and `attr_read` rows above, on Windows. TSan is clean.
