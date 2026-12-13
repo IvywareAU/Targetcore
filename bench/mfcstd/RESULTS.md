@@ -429,14 +429,14 @@ unchanged (1119), MscsUnitTests 219 cases / 1290 checks pass, 10 mesh harnesses 
 Windows run 9 of `mfcstd_bench`, new side, exited 1: `cons: only 16 of 17 connections up` (one client
 connection not accepted within 15 s), so that run has no `con_enum` / `con_retain` numbers. Not seen in any
 earlier run of either side, nor in 40 further `cons`-only runs per side (alternating, all pass), nor in
-the 10 Linux runs. All list mutations hold the hub lock, so the pool is not shared unsynchronised. Cause not
-found; open.
+the 10 Linux runs, nor in 60 further full `mfcstd_bench` runs (30 per side). All list mutations hold the
+hub lock, so the pool is not shared unsynchronised. Cause not found; treated as a one-off.
 
 ### Decision input
 
 | change | Windows | Linux | proposal |
 |---|---|---|---|
-| Pooled hub connection lists | connection walks 11-13% faster, nothing slower in Targetcore | `con_enum` K=64 19% faster, nothing slower | adopt if the run-9 failure does not repeat; owner's decision |
+| Pooled hub connection lists | connection walks 11-13% faster, nothing slower in Targetcore | `con_enum` K=64 19% faster, nothing slower | adopt (run-9 failure did not repeat in 140 reruns); owner's decision |
 
 ## Final figures: the best container for each place (round 6)
 
@@ -473,5 +473,7 @@ Still open:
   `std::deque` allocates on every second push. Remedy if wanted: Phase 5 step 2 (`RingQue`).
 - `pump_exists` T=4: +17-21% in rounds 1-3, within spread in rounds 5-6. Unprofiled.
 - Msgcore `capi_mgr` create+destroy +3.5% on Windows in round 6 only, on a path neither fix touches.
-- The pooled connection lists stay in the set only if the round 6 Windows setup failure (16 of 17
-  connections up) does not repeat; a 60-run check (30 per side, full `mfcstd_bench`) is running.
+- The round 6 Windows setup failure (16 of 17 connections up) did not repeat: 60 further full
+  `mfcstd_bench` runs (30 per side, alternating, cores 0-3, High priority, as `run_windows.ps1`) all
+  exited 0, as did 80 `cons`-only runs earlier. Treated as a one-off loopback setup timeout; the pooled
+  lists stay in the set.
