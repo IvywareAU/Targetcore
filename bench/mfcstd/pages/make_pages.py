@@ -8,11 +8,13 @@ and the hand-written parts in this folder: page.css, *-final.html (the final-fig
 and *-body.html (the explanatory sections; {READ}, {CASES} and {METHOD} are filled in here).
 A bar is new p50 / old p50 as a percentage; its colour is compare.py's verdict.
 To add a round: add its CSVs, add a key to ROUNDS, and name the key in a series below.
+Set MAKE_PAGES_OUT to a folder to write the two pages there instead, e.g. to diff them against the committed copies.
 """
 import csv, html, os
 E = html.escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.dirname(HERE) + os.sep
+DEST = os.path.join(os.environ.get('MAKE_PAGES_OUT', OUT), '')  # where the two pages go; set to check output without overwriting
 ROUNDS = {'w1': 'round1/windows', 'w2': 'round2/windows', 'w3': 'round3/windows', 'w4': 'round4/windows',
           'w5': 'round5/windows', 'w6': 'round6/windows', 'l1': 'round1/linux', 'l2': 'round2/linux',
           'l4': 'round4/linux', 'l5': 'round5/linux', 'l6': 'round6/linux'}
@@ -72,7 +74,7 @@ def groups(G, series):
 def hb(name, param, key, series, was):
     return f'<div class="hrow"><span class="cn">{name}<small>{param}</small></span><span class="bars">{base(was)}{"".join(bar(l, g(key, r), t) for l, r, t in series)}</span></div>'
 
-def page(title, search, h1, sub, lede, hero, heroCap, nav, body, other):
+def page(title, search, h1, sub, lede, bake, hero, heroCap, nav, body, other):
     return f'''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
@@ -81,8 +83,8 @@ def page(title, search, h1, sub, lede, hero, heroCap, nav, body, other):
 <link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap" rel="stylesheet">
 <style>{CSS}</style>{STACKJS}</head><body>
 <header class="band"><div class="wrap hero"><div>
-<div class="status">Branch under evaluation · not released</div>
-<h1>{h1}</h1><p class="sub">{sub}</p><p class="lede">{lede}</p>
+<div class="status">Chosen set on the substitution branch · not released</div>
+<h1>{h1}</h1><p class="sub">{sub}</p><p class="lede">{lede}</p><p class="lede">{bake}</p>
 <p class="meta">MSCS performance notes · December 2026 · Ivyware · {other}</p></div>
 <figure class="fig">{hero}<p class="cap">{heroCap}</p></figure></div></header>
 <nav class="scroll" aria-label="Sections">{nav}</nav>
@@ -115,7 +117,7 @@ TG = [
    ('Sink enumerate', '1,024 sinks open', 'mfcstd|sink_enum|N=1024', 'The same with 1,024 sinks: a stress case, far beyond the few sinks a real process opens, where memory layout matters most.'),
    ('Sink open and close', '64 sinks open', 'mfcstd|sink_churn|N=64', 'With 64 sinks already open, open one more with CreateP2PeventSink and close it with CloseP2PeventSink. Closing searches the list for it.'),
    ('Sink open and close', '1,024 sinks open', 'mfcstd|sink_churn|N=1024', 'The same with 1,024 sinks already open.')]),
- dict(t='Hub connection lists', was='CList', drop='std::list', now='std::list (drop-in kept)', st='Equal or faster; a pooled variant is being tried', sc='f',
+ dict(t='Hub connection lists', was='CList', drop='std::list', now='std::pmr::list on a per-hub pool', st='Faster with pooled nodes; adopted in round 6', sc='f', changed=1,
   about='Each hub lists its connections in the order they arrived. Routing a message and enumerating connections walk this list; connecting and disconnecting add and remove entries.',
   cases=[('Connection walk', '16 connections', 'mfcstd|con_enum|K=16', 'A server hub with 16 accepted loopback TCP connections. One operation is one full EnumP2PmsgCon walk over them.'),
    ('Connection walk', '64 connections', 'mfcstd|con_enum|K=64', 'The same with 64 connections.'),
@@ -127,11 +129,11 @@ TG = [
   about='Maps each hub ID to its hub, under a process-wide lock. Asked whenever a call names a hub.',
   cases=[('Hub lookup', '1 thread asking', 'mfcstd|hub_exists|H=32,T=1', '32 hubs run, each on its own thread. One thread calls P2PmsgHubExists for random hub IDs; one operation is one call.'),
    ('Hub lookup', '4 threads asking at once', 'mfcstd|hub_exists|H=32,T=4', "The same with four threads calling at once, so they contend for the registry's lock. On the 4-core Linux VM the four threads also share cores with the hubs' own threads.")]),
- dict(t='Pump registry', was='CMap', drop='std::unordered_map', now='std::unordered_map', st='Slower under contention; to be profiled', sc='s',
+ dict(t='Pump registry', was='CMap', drop='std::unordered_map', now='std::unordered_map', st='Within spread in round 6; slower with 4 threads in rounds 1–3', sc='n',
   about='Maps each thread ID to its message pump, under a shared lock. Asked whenever a call names a pump.',
   cases=[('Pump lookup', '1 thread asking', 'mfcstd|pump_exists|H=32,T=1', '32 hubs, each with its pump. One thread calls P2PmsgPumpExists for random pumps; one operation is one call.'),
-   ('Pump lookup', '4 threads asking at once', 'mfcstd|pump_exists|H=32,T=4', 'The same with four threads calling at once. One thread alone is faster than MFC, so the extra time here is spent holding or waiting for the lock.')]),
- dict(t='Pump message queue', was='CList', drop='std::deque', now='std::deque', st='One small Windows regression', sc='s',
+   ('Pump lookup', '4 threads asking at once', 'mfcstd|pump_exists|H=32,T=4', 'The same with four threads calling at once, so they contend for the lock. Rounds 1–3 had it 17–21% slower on Windows; in round 6 it is within spread. The locked section has not been profiled yet.')]),
+ dict(t='Pump message queue', was='CList', drop='std::deque', now='std::deque', st='Windows posting 17% above MFC, within spread', sc='n',
   about='The queue of messages waiting for a pump to process them. Every message a hub handles passes through one. Measured from round 2 on; the code did not change between rounds.',
   cases=[('Post to a pump', '64 messages queued', 'mfcstd|pump_post|N=64', "A hub whose pump never runs, so nothing drains its queue. 64 messages are posted with PostP2Pmsg; one operation is one post. On Windows most of the time is the message handshake, not the queue. MSVC's std::deque holds only two pointers per block, so it allocates on every second push."),
    ('Post to a pump', '1,024 messages queued', 'mfcstd|pump_post|N=1024', 'The same with 1,024 messages.'),
@@ -148,20 +150,21 @@ TG = [
    ('Message along a chain', '4 relay hops', 'perf_fanout|lat|H=4/A/wsa', 'A message relayed through a chain of hubs to its destination, one at a time. One operation is one delivered message.')]),
 ]
 NOW = lambda gr: gr.get('now', 'std build').replace(' (drop-in kept)', '')
-TS = [('Windows, drop-in', 'w1', lambda gr: gr.get('changed'), lambda gr: gr['drop']), ('Windows, final', 'w3', lambda gr: True, NOW), ('Linux, final', 'l2', lambda gr: True, lambda gr: NOW(gr) + ' (Linux: against the MFC shim)')]
-tser = [('Windows, drop-in', 'w1', 'std::list'), ('Windows, final', 'w3', 'std::vector')]
+TS = [('Windows, drop-in', 'w1', lambda gr: gr.get('changed'), lambda gr: gr['drop']), ('Windows, final', 'w6', lambda gr: True, NOW), ('Linux, final', 'l6', lambda gr: True, lambda gr: NOW(gr) + ' (Linux: against the MFC shim)')]
+tser = [('Windows, drop-in', 'w1', 'std::list'), ('Windows, final', 'w6', 'std::vector')]
 thero = ('<h4>The two Targetcore containers the drop-in made slower on Windows, and after the fix</h4>' + SCALE +
          hb('Timer set', '250 timers queued', 'mfcstd|timer_set|D=250', tser, 'CList') + hb('Timer kill', '250 timers queued', 'mfcstd|timer_kill|D=250', tser, 'CList') +
          hb('Sink enumerate', '1,024 sinks open', 'mfcstd|sink_enum|N=1024', tser, 'CList') + hb('Sink open and close', '1,024 sinks open', 'mfcstd|sink_churn|N=1024', tser, 'CList'))
 tbody = part('targetcore-final.html') + part('targetcore-body.html').replace('{READ}', READ_COMMON).replace('{CASES}', groups(TG, TS)).replace('{METHOD}', METHOD)
-tnav = '<a href="#final">Final figures</a><a href="#read">How to read</a><a href="#why">Why the drop-in failed</a><a href="#tried">What we tried</a><a href="#cases">Every case</a><a href="#lessons">Lessons</a><a href="#method">Method</a><a href="performance-msgcore.html">Msgcore page</a>'
+tnav = '<a href="#bakeoff">Bake-off</a><a href="#final">Round 6 figures</a><a href="#read">How to read</a><a href="#why">Why the drop-in failed</a><a href="#tried">What we tried</a><a href="#cases">Every case</a><a href="#lessons">Lessons</a><a href="#method">Method</a><a href="performance-msgcore.html">Msgcore page</a>'
 T = page('Targetcore container performance',
- 'A technical report on replacing MFC CList and CMap with standard C++ containers in Targetcore, a peer-to-peer message routing library, measured against the MFC originals on Windows and Linux. It explains why a direct drop-in was slower on Windows, what replaced the two slow containers, and every benchmark case with a click-to-open explanation. Bar charts against an MFC baseline of 100%, styled like a scientific paper.',
+ 'A technical report on replacing MFC CList and CMap with standard C++ containers in Targetcore, a peer-to-peer message routing library, measured against the MFC originals on Windows and Linux. It explains why a direct drop-in was slower on Windows, what replaced the two slow containers, and every benchmark case with a click-to-open explanation. Bar charts against an MFC baseline of 100%, styled like a scientific paper. Includes a December 14 bake-off of eight container designs on Windows and Ubuntu.',
  'A direct drop-in of standard containers for MFC was slower on Windows', 'MFC recycles list nodes; <code>std::list</code> asks the heap every time',
- 'Targetcore is moving its internal <code>CList</code> and <code>CMap</code> collections to standard C++. Swapping each one for its closest standard container made two of them slower on Windows. Both were rebuilt on <code>std::vector</code> and are now faster than MFC. Every other container is equal or faster, apart from three smaller items still being worked on.',
- thero, "Time per operation as a percentage of MFC's time on Windows. Drop-in: round 1, <code>std::list</code>. Final: after the rebuild on <code>std::vector</code>. Every case is explained further down.",
+ 'Targetcore is moving its internal <code>CList</code> and <code>CMap</code> collections to standard C++. Swapping each one for its closest standard container made two of them slower on Windows. Both were rebuilt on <code>std::vector</code> and are now faster than MFC. Round 6 then measured the best container for each place together: no case is slower than MFC on either platform. One item is still watched: posting to a pump on Windows has a median 17% above MFC, within spread.',
+ '<b>December 14 bake-off:</b> eight container designs re-measured on one clean base, three code placements on Windows and once on Ubuntu. The set from these rounds, with ring-buffer queues added, won on both platforms and is now the substitution branch. <a href="#bakeoff">Bake-off results</a>',
+ thero, "Time per operation as a percentage of MFC's time on Windows. Drop-in: round 1, <code>std::list</code>. Final: round 6, the whole best set measured together. Every case is explained further down.",
  tnav, tbody, '<a href="performance-msgcore.html">Msgcore results</a>')
-with open(OUT + 'performance.html', 'w', encoding='utf-8') as f: f.write(T)
+with open(DEST + 'performance.html', 'w', encoding='utf-8') as f: f.write(T)
 
 # ---------------- Msgcore ----------------
 MG = [
@@ -196,12 +199,13 @@ mhero = ('<h4>The Msgcore registry the drop-in made slower on Windows, and the t
          hb('List append', '64 elements', 'msgcore_bench|list_append|64', mser, 'CMap') + hb('Fill and drain a list', '64 elements', 'msgcore_bench|list_fill_drophead|64', mser, 'CMap') +
          hb('Find a field by name', 'never touches the registry', 'msgcore_bench|lookup_alt|8', mser, 'MFC build') + hb('Read through a field reference', 'never touches the registry', 'msgcore_bench|fieldref_read|64', mser, 'MFC build'))
 mbody = part('msgcore-final.html') + part('msgcore-body.html').replace('{READ}', READ_COMMON).replace('{CASES}', groups(MG, MS)).replace('{METHOD}', METHOD)
-mnav = '<a href="#final">Final figures</a><a href="#read">How to read</a><a href="#why">Why the drop-in was slower</a><a href="#tried">What we tried</a><a href="#cases">Every case</a><a href="#method">Method</a><a href="performance.html">Targetcore page</a>'
+mnav = '<a href="#bakeoff">Bake-off</a><a href="#final">Round 6 figures</a><a href="#read">How to read</a><a href="#why">Why the drop-in was slower</a><a href="#tried">What we tried</a><a href="#cases">Every case</a><a href="#method">Method</a><a href="performance.html">Targetcore page</a>'
 M = page('Msgcore container performance',
- 'A technical report on replacing MFC CList and CMap with standard C++ containers in Msgcore, a structured message store library, measured against the MFC originals on Windows and Linux. It explains why one registry got slower on Windows after a direct drop-in, the two fixes compared, and every benchmark case with a click-to-open explanation. Bar charts against an MFC baseline of 100%.',
+ 'A technical report on replacing MFC CList and CMap with standard C++ containers in Msgcore, a structured message store library, measured against the MFC originals on Windows and Linux. It explains why one registry got slower on Windows after a direct drop-in, the two fixes compared, and every benchmark case with a click-to-open explanation. Bar charts against an MFC baseline of 100%. Includes a December 14 bake-off re-measurement on Windows and Ubuntu.',
  'A direct drop-in was slower in one Msgcore registry on Windows', "MFC's <code>CMap</code> recycles its entries; <code>std::unordered_set</code> allocates one per entry",
  "Msgcore is moving its internal <code>CList</code> and <code>CMap</code> collections to standard C++. Swapping each for its closest standard container left Msgcore as fast as before everywhere except one place: building lists on Windows, where the heap's allocation registry now calls the heap for every entry. Of two fixes tried, an open-addressing set in a single vector brings it back to MFC's speed without side effects.",
+ '<b>December 14 bake-off:</b> re-measured on one clean base, in three code placements on Windows and once on Ubuntu. The open-addressing registry and the standard containers held up on both, and they are on the substitution branch. <a href="#bakeoff">Bake-off results</a>',
  mhero, "Time per operation as a percentage of MFC's time on Windows. Drop-in: round 3. Pooled: round 4. Open addressing: round 5. The two lower cases never touch the registry: the pooled fix moved them anyway, the open-addressing fix did not.",
  mnav, mbody, '<a href="performance.html">Targetcore results</a>')
-with open(OUT + 'performance-msgcore.html', 'w', encoding='utf-8') as f: f.write(M)
-print('wrote', OUT + 'performance.html', len(T), 'and performance-msgcore.html', len(M))
+with open(DEST + 'performance-msgcore.html', 'w', encoding='utf-8') as f: f.write(M)
+print('wrote', DEST + 'performance.html', len(T), 'and performance-msgcore.html', len(M))

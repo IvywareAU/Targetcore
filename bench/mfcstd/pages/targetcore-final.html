@@ -1,5 +1,33 @@
-<section class="band" id="final"><div class="wrap"><h2>Final figures: the best container for each place</h2>
-<p>Round 6 measured the whole best set together on both platforms: every container below, plus Msgcore's open-addressing heap registry. Negative is faster than MFC. <b>Same</b> means the runs overlapped, so the difference does not count. No case was separated slower on either platform.</p>
+<section class="band" id="bakeoff"><div class="wrap"><h2>The bake-off confirmed this set on both platforms</h2>
+<p>Eight designs were rebuilt on one clean base: Targetcore 3.15.3 with Msgcore 4.0.1. Each is one build of the library with the former <code>CList</code> sites on a different container. On Windows every case was timed in three code placements: the normal build and two builds shifted by 24 and 88 bytes. A verdict counts only if all three agree, beyond the noise between two identical MFC builds. Ubuntu used the same commits, but there was no second baseline build, so a Linux verdict means only that the runs did not overlap. 174 cases, 10 runs each, with the run order shuffled every repetition.</p>
+<h3 style="margin-top:22px">Faster and slower cases against MFC, Windows, every design</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Design</th><th>Faster</th><th>Slower</th><th>Note</th></tr></thead><tbody>
+<tr><td><b>Set from rounds 1–8</b> (vectors, ring buffers, pooled hub lists)</td><td class="f">25</td><td class="s">5</td><td>Placement-checked. Ubuntu: 23 faster, 3 slower</td></tr>
+<tr><td>Composite: each place's winner from the first session</td><td class="f">24</td><td class="s">11</td><td>Placement-checked</td></tr>
+<tr><td><code>plf::list</code> everywhere</td><td class="f">15</td><td class="s">16</td><td>Placement-checked</td></tr>
+<tr><td><code>boost::intrusive::list</code> at hub, pump, sink and send queues</td><td class="f">21</td><td class="s">24</td><td>One placement</td></tr>
+<tr><td><code>std::pmr::list</code>, a pool per list</td><td class="f">18</td><td class="s">25</td><td>One placement</td></tr>
+<tr><td>Index list in a <code>std::vector</code></td><td class="f">18</td><td class="s">31</td><td>One placement</td></tr>
+<tr><td><code>plf::colony</code> at the sink and pump lists</td><td class="f">16</td><td class="s">35</td><td>One placement; changes sink order</td></tr>
+<tr><td><code>std::list</code> everywhere (drop-in)</td><td class="f">7</td><td class="s">31</td><td>Placement-checked. Ubuntu: 4 faster, 8 slower</td></tr>
+</tbody></table></div>
+<h3 style="margin-top:22px">The chosen set, place by place</h3>
+<p>Cases faster/slower against MFC, then the geometric mean of the change. Negative is faster.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Place</th><th>Container</th><th>Windows</th><th>Ubuntu</th><th>Drop-in <code>std::list</code>, Windows</th></tr></thead><tbody>
+<tr><td>Event sink list</td><td><code>std::vector</code></td><td class="f">8/0, −54%</td><td class="f">6/0, −51%</td><td class="s">1/4, +8%</td></tr>
+<tr><td>Pump timer queue</td><td><code>std::vector</code>, last deadline first</td><td class="f">4/0, −37%</td><td class="f">2/0, −39%</td><td class="s">0/3, +19%</td></tr>
+<tr><td>Connection send queue</td><td>ring buffer (<code>RingQue</code>)</td><td class="f">4/0, −32%</td><td class="f">3/0, −33%</td><td class="s">0/4, +36%</td></tr>
+<tr><td>Hub connection lists</td><td><code>std::pmr::list</code> on a per-hub pool</td><td class="f">1/0, −7%</td><td class="f">2/0, −30%</td><td class="s">0/1, +13%</td></tr>
+<tr><td>Registries</td><td><code>std::unordered_map</code></td><td class="f">2/0, −8%</td><td class="f">1/0, −1%</td><td class="n">2/1, −5%</td></tr>
+<tr><td>Pump message queue</td><td>ring buffer (<code>RingQue</code>)</td><td class="n">0/0, +2%</td><td class="f">1/0, −32%</td><td class="s">0/2, +4%</td></tr>
+<tr><td>Connection snapshot</td><td><code>std::vector</code></td><td class="n">0/0, +1%</td><td class="n">0/0, −2%</td><td class="s">0/1, +7%</td></tr>
+<tr><td>Pump signal queue</td><td><code>std::deque</code></td><td class="s">0/2, +6%</td><td class="n">1/0, +9%</td><td class="s">0/3, +23%</td></tr>
+<tr><td>Hub pump list</td><td><code>std::list</code></td><td class="s">1/3, +6%</td><td class="s">0/3, +8%</td><td class="s">0/3, +11%</td></tr>
+<tr><td>Whole stack</td><td></td><td class="n">same</td><td class="n">same</td><td class="n">same</td></tr>
+</tbody></table></div>
+<p><b>What it means.</b> No design changed the whole-stack figures on either platform: the gains are per container. No design beat MFC at the pump signal queue or the hub pump list. <code>plf::list</code> was faster at the pump list (2 faster, 0 slower, about −9%), but it was not taken, because it would bring in a third-party header for one micro case. The chosen set ran clean under ThreadSanitizer on Ubuntu. It is now the substitution branch, which adds the ring buffer to the rounds 1–6 set. It is not released.</p></div></section>
+<section class="band" id="final"><div class="wrap"><h2>Round 6 figures: the best container for each place</h2>
+<p>For the pump message queue and the connection send queue, these figures are superseded by the bake-off above: both moved from <code>std::deque</code> to a ring buffer in round 8. Round 6 measured the whole best set together on both platforms: every container below, plus Msgcore's open-addressing heap registry. Negative is faster than MFC. <b>Same</b> means the runs overlapped, so the difference does not count. No case was separated slower on either platform.</p>
 <div class="scroll"><table class="stack"><thead><tr><th>Container</th><th>MFC was</th><th>Best replacement</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
 <tr><td>Pump timer queue</td><td><code>CList</code></td><td><code>std::vector</code>, sorted last deadline first</td><td class="f">same; set at 250 timers −7%</td><td class="n">same (−9 to −24%)</td></tr>
 <tr><td>Event sink list</td><td><code>CList</code></td><td><code>std::vector</code></td><td class="f">−32 to −63%</td><td class="f">−28 to −80%</td></tr>
