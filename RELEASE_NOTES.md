@@ -3,6 +3,17 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.16.1
+
+A patch release with one fix. The flat C API, every exported class layout and every wire format are
+unchanged. It needs Msgcore 4.1.0, as 3.16.0 does.
+
+- **An event sink callback can close its own sink.** `PerformP2PeventNotn` calls each sink's
+  callback in turn. If a callback closed its own sink, the walk then read that sink's memory after it
+  had been freed; in a Debug build it went on to throw. This was in every earlier release, but nothing
+  in MSCS calls `PerformP2PeventNotn`, so only code of your own could reach it. A closed sink now gets
+  nothing more, and the sinks after it are still notified.
+
 ## 3.16.0
 
 A minor release, made together with Msgcore 4.1.0. Targetcore's internal MFC `CList` and `CMap`

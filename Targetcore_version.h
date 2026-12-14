@@ -58,6 +58,23 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.16.1.0, a PATCH on 3.16.0; runs on Msgcore 4.1.0, as 3.16.0 does. No
+//  API, layout or wire change.
+//
+//  A SINK CALLBACK MAY CLOSE ITS OWN SINK. PerformP2PeventNotn calls a sink's
+//  callback in mid-walk, then read that sink's pTarget to decide on a pump
+//  delivery - from freed memory if the callback had closed the sink (in Debug
+//  the freed fill read as a target and the pump lookup threw). Present in every
+//  release, CList and vector alike; latent, since nothing in MSCS calls
+//  PerformP2PeventNotn. The walk now copies the sink before the callback,
+//  delivers to a pump only if a sink with that ID is still open, and remembers
+//  the next sink by ID rather than by address, so a sink the callback creates
+//  at a freed address is never taken for a closed one. Gates: MscsUnitTests
+//  Test_EventNotnSelfClose (fails on 3.16.0 in Windows Debug, passes here) in
+//  the CI solution build on Windows and Linux; repo invariants; sanitizers.
+//
+//  BELOW IS THE 3.16.0 RATIONALE.
+//
 //  3.16.0.0, a MINOR on 3.15.3; released with Msgcore 4.1.0, which it needs on
 //  Linux (4.1.0's shim drops CList/CMap; this release no longer uses them).
 //  The flat C API and every wire format are unchanged, and so is the export
@@ -1003,23 +1020,23 @@
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
 #define TARGETCORE_VERSION_MINOR  16
-#define TARGETCORE_VERSION_PATCH  0
+#define TARGETCORE_VERSION_PATCH  1
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,16,0,0
+#define TARGETCORE_VERSION_COMMAS 3,16,1,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.16.0.0"
+#define TARGETCORE_VERSION_STRING "3.16.1.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x03100000 is 3.16.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x03100100 is 3.16.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x03100000
+#define TARGETCORE_VERSION_HEX    0x03100100
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1035,7 +1052,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.16.0.0"
+#define TARGETCORE_VERSION_STRINGW L"3.16.1.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.
