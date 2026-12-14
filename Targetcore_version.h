@@ -58,6 +58,46 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.16.0.0, a MINOR on 3.15.3; released with Msgcore 4.1.0, which it needs on
+//  Linux (4.1.0's shim drops CList/CMap; this release no longer uses them).
+//  The flat C API and every wire format are unchanged, and so is the export
+//  list (1119 names). THE LAYOUT OF EXPORTED CLASSES CHANGES - P2Padomain,
+//  P2PeerCon and every transport, P2PeerMsgQue, P2PeerExplorer - so a C++
+//  consumer must be rebuilt against these headers.
+//
+//  MFC COLLECTIONS -> STANDARD CONTAINERS, chosen by measurement (bench/mfcstd,
+//  rounds 1-8, then a bake-off of eight designs). The pump timer queue is a
+//  std::vector sorted last-due first; the event sink list a std::vector; the
+//  connection send queue and the pump message queue a RingQue (RingQue.h, one
+//  contiguous power-of-two ring: push and pop allocate only to grow); the hub
+//  connection lists std::pmr::list over one unsynchronized pool per hub (every
+//  mutation holds s_oCSectionP2PmsgHub); the pump list and the explorer's
+//  registration lists std::list; the signal queue and P2PeerMsgQue std::deque;
+//  the pinned-connection snapshots and P2Padomain's match list std::vector; the
+//  registries std::unordered_map. Removed typedefs: CListP2Paddr,
+//  CListP2PeerMsg, CListP2PeerConDmx, CListRegHubs/Pmps/Cons, CMapADDR2ADDR.
+//  TargetcoreLog's dead VMSevent map and queue and the never-written
+//  s_ThreadID_P2Pevent map are gone.
+//
+//  BEHAVIOUR. P2PconID was the connection's CList POSITION, a node address; it
+//  is now a process-wide counter, never 0, so a reused node no longer gives a
+//  new connection a dropped one's ID, and the explorer no longer cuts it to 32
+//  bits on x64. Same type and meaning. A sink callback that closes the NEXT
+//  sink (undefined on the CList) now ends the notification walk.
+//
+//  MEASURED against 3.15.3 (MFC), Windows i7-8700, a case counted only if it
+//  held in three code placements: 25 cases faster, 5 slower, of 174. Sink list
+//  -54%, timer queue -37%, send queue -32%, registries -8%, hub connection lists
+//  -7%; the pump list (+6%) and the signal queue (+6%) are the five slower.
+//  Ubuntu (GCC 15.2): 23 faster, 3 slower. End to end (perf_fanout) unchanged
+//  on both. Gates: Windows VS 2026 Debug x64 exports 1119; MscsUnitTests
+//  219/1290 on Windows, unit_suite 1292 checks on Ubuntu; transport meshes,
+//  p2p_routeorder, p2p_hubwake, p2p_acceptcap, p2p_dmxcap, p2p_expreg; TSan on
+//  Ubuntu 0 reports; a 600,000-operation differential of the send queue
+//  against the CList code.
+//
+//  BELOW IS THE 3.15.3 RATIONALE.
+//
 //  3.15.3.0, a PATCH on 3.15.2; runs on Msgcore 3.7.1 (gated on 4.0.0). No
 //  API, layout or wire change.
 //
@@ -962,24 +1002,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
-#define TARGETCORE_VERSION_MINOR  15
-#define TARGETCORE_VERSION_PATCH  3
+#define TARGETCORE_VERSION_MINOR  16
+#define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,15,3,0
+#define TARGETCORE_VERSION_COMMAS 3,16,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.15.3.0"
+#define TARGETCORE_VERSION_STRING "3.16.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x030F0300 is 3.15.3.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x03100000 is 3.16.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x030F0300
+#define TARGETCORE_VERSION_HEX    0x03100000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -995,7 +1035,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.15.3.0"
+#define TARGETCORE_VERSION_STRINGW L"3.16.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

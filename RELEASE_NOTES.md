@@ -3,6 +3,29 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.16.0
+
+A minor release, made together with Msgcore 4.1.0. Targetcore's internal MFC `CList` and `CMap`
+collections are now standard C++ containers. The flat C API, the export list and every wire format
+are unchanged. **Rebuild every C++ consumer against the new headers**: `P2Padomain`, `P2PeerCon` and
+every transport, `P2PeerMsgQue` and `P2PeerExplorer` changed size. On Linux it needs Msgcore 4.1.0.
+
+- **Each container was chosen by measurement.** Timers and event sinks are kept in vectors, the
+  send queue and the pump message queue in a ring buffer (`RingQue.h`), and each hub's connection
+  lists draw their nodes from a pool of their own. Against 3.15.3 on Windows, counting only results
+  that held in three code placements, 25 benchmark cases are faster and 5 slower: the event sink
+  list is 54% faster, the timer queue 37%, the send queue 32%, the registries 8% and the hub
+  connection lists 7%; the hub's pump list and the signal queue are about 6% slower. Ubuntu agrees:
+  23 faster, 3 slower. Whole-stack latency and throughput are unchanged on both. The benchmarks and
+  every round's results are in `bench/mfcstd/`.
+- **Connection IDs are a counter.** A `P2PconID` used to be the address of a list node, so a new
+  connection could get the ID of one already dropped, and the explorer cut it to 32 bits on x64. It
+  is now a process-wide counter that is never 0. Its type and meaning are unchanged.
+- **Removed typedefs.** `CListP2Paddr`, `CListP2PeerMsg`, `CListP2PeerConDmx`, `CListRegHubs`,
+  `CListRegPmps`, `CListRegCons` and `CMapADDR2ADDR` are gone with the containers they named.
+- **An event sink callback that closes the next sink now ends the walk.** On the `CList` that was
+  undefined.
+
 ## 3.15.3
 
 A patch release with one fix. The flat C API, every exported class layout and every wire format are
