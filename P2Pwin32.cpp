@@ -7884,12 +7884,15 @@ typedef struct
 //         walk was already at the last sink: there GetNext's position was
 //         already NULL, and so is the remembered next sink here). A callback
 //         that closes the NEXT sink, undefined under MFC, ends the walk.
-//       : LATENT, AND NOT NEW: a callback that closes ITS OWN sink is unsafe
-//         in both builds, because PerformP2PeventNotn reads that sink's
-//         pTarget after the callback returns -- a use after free (in Debug,
-//         the freed fill reads as a target, and the pump lookup throws).
-//         Closing the NEXT sink was undefined under MFC too. Nothing in the
-//         tree calls PerformP2PeventNotn today (refer its capacity note).
+//       : A callback may close ITS OWN sink. Until 3.16.1 that was a use after
+//         free: the walk read the sink's pTarget after the callback returned
+//         (in Debug the freed fill read as a target and the pump lookup
+//         threw). The walk now copies the sink before the callback and, after
+//         it, delivers to the pump only if a sink with that ID is still open.
+//         IDs come from a counter, so a sink created by the callback at the
+//         freed address is never mistaken for the closed one; the next sink is
+//         remembered by ID for the same reason. Closing the NEXT sink was
+//         undefined under MFC; it still ends the walk.
 //       : No longer extern "C". That declaration was a leftover: nothing in
 //         MSCS names the symbol, and the DLL never exported it.
 static std::vector<P2PeventSink*> s_oListP2PeventSink;
@@ -8139,31 +8142,40 @@ PerformP2PeventNotn ( P2Pevent *pEvent )
 
     // Introduce locals
     P2Pevent_e  eClass = pEvent -> GetClass();
-    P2PeventSink    *pP2PeventSink = 0;
     int  nNotn = 0;
+
+    // Where a sink with this ID sits now, or NOSINK if none is open
+    // NOTES: Looked at iHint first, where it was unless the list changed
+    constexpr size_t NOSINK = (size_t)-1;
+    auto FindSink = [ ] ( P2PeventSinkID nSinkID, size_t iHint ) -> size_t
+    {
+      if ( iHint < s_oListP2PeventSink.size() && s_oListP2PeventSink[iHint]->nSinkID == nSinkID )
+        return iHint;
+      for ( size_t i = 0; i < s_oListP2PeventSink.size(); i++ )
+        if ( s_oListP2PeventSink[i]->nSinkID == nSinkID )
+          return i;
+      return NOSINK;
+    };
 
     // Loop for all registered objects
     P2PsafeCS oSafeCS_Event = s_oCSectionP2Pevent;
     //  NOTES: Remember the NEXT sink before using this one, as GetNext did,
-    //         and find it again by identity: the callback below may change the
-    //         list (refer the list's notes, including why it must not close
-    //         this very sink). iHint is where it was; it is still there unless
-    //         the list changed
-    P2PeventSink *pNext = s_oListP2PeventSink.empty() ? 0 : s_oListP2PeventSink.front();
-    size_t        iHint = 0;
-    while ( pNext )
+    //         and find it again afterwards by ID: the callback below may change
+    //         the list, close this very sink, or create one at a freed address
+    //         (refer the list's notes). 0 is never a sink ID
+    P2PeventSinkID nNextID = s_oListP2PeventSink.empty() ? 0 : s_oListP2PeventSink.front()->nSinkID;
+    size_t         iHint   = 0;
+    while ( nNextID )
     {
-      if ( iHint >= s_oListP2PeventSink.size() || s_oListP2PeventSink[iHint] != pNext )
-      {
-        auto itNext = std::find ( s_oListP2PeventSink.begin(), s_oListP2PeventSink.end(), pNext );
-        if ( itNext == s_oListP2PeventSink.end() )
-          break;                       // the next sink was closed: walk ends
-        iHint = (size_t)( itNext - s_oListP2PeventSink.begin() );
-      }
+      iHint = FindSink ( nNextID, iHint );
+      if ( iHint == NOSINK )
+        break;                         // the next sink was closed: walk ends
 
       // Filter notifications
-      pP2PeventSink = pNext;
-      pNext = iHint + 1 < s_oListP2PeventSink.size() ? s_oListP2PeventSink[iHint + 1] : 0;
+      // NOTES: A copy: the callback may close the sink, which frees it
+      const P2PeventSink oSink = *s_oListP2PeventSink[iHint];
+      const P2PeventSink *pP2PeventSink = &oSink;
+      nNextID = iHint + 1 < s_oListP2PeventSink.size() ? s_oListP2PeventSink[iHint + 1]->nSinkID : 0;
       iHint++;
       if ( (pP2PeventSink->dwNotifications&(1<<eClass)) == 0 )
         continue;
@@ -8192,7 +8204,9 @@ PerformP2PeventNotn ( P2Pevent *pEvent )
 
       // Manage P2PmsgPump notifications
       // NOTES: Asynchronous operation
-      if ( pP2PeventSink->pTarget )
+      //      : Not to a sink the callback above has closed
+      if ( pP2PeventSink->pTarget &&
+           ( !pP2PeventSink->pP2PeventCBFnc || FindSink ( oSink.nSinkID, iHint - 1 ) != NOSINK ) )
       {
         // Isolation
         P2PsafeCS oSafeCS = s_oCSectionP2PmsgPump;
