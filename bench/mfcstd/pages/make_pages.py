@@ -83,13 +83,13 @@ def page(title, search, h1, sub, lede, bake, hero, heroCap, nav, body, other):
 <link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap" rel="stylesheet">
 <style>{CSS}</style>{STACKJS}</head><body>
 <header class="band"><div class="wrap hero"><div>
-<div class="status">Chosen set on the substitution branch · not released</div>
+<div class="status">Released in Targetcore 3.16.0 and Msgcore 4.1.0</div>
 <h1>{h1}</h1><p class="sub">{sub}</p><p class="lede">{lede}</p><p class="lede">{bake}</p>
 <p class="meta">MSCS performance notes · December 2026 · Ivyware · {other}</p></div>
 <figure class="fig">{hero}<p class="cap">{heroCap}</p></figure></div></header>
 <nav class="scroll" aria-label="Sections">{nav}</nav>
 {body}
-<footer class="band"><div class="wrap"><p>Benchmarks, scripts and the raw results of every round are in the Targetcore repository under <code>bench/mfcstd/</code>, on the substitution branch. MSCS is Apache-2.0. <a href="https://github.com/IvywareAU">github.com/IvywareAU</a> · <a href="https://ivyware.com.au/">ivyware.com.au</a></p><p>Ivyware Pty Ltd · Melbourne, Victoria, Australia</p></div></footer>
+<footer class="band"><div class="wrap"><p>Benchmarks, scripts and the raw results of every round are in the Targetcore repository under <code>bench/mfcstd/</code>, on master from Targetcore 3.16.0. MSCS is Apache-2.0. <a href="https://github.com/IvywareAU">github.com/IvywareAU</a> · <a href="https://ivyware.com.au/">ivyware.com.au</a></p><p>Ivyware Pty Ltd · Melbourne, Victoria, Australia</p></div></footer>
 </body></html>'''
 
 READ_COMMON = '''<h2>How to read the bars</h2>
@@ -161,7 +161,7 @@ T = page('Targetcore container performance',
  'A technical report on replacing MFC CList and CMap with standard C++ containers in Targetcore, a peer-to-peer message routing library, measured against the MFC originals on Windows and Linux. It explains why a direct drop-in was slower on Windows, what replaced the two slow containers, and every benchmark case with a click-to-open explanation. Bar charts against an MFC baseline of 100%, styled like a scientific paper. Includes a December 14 bake-off of eight container designs on Windows and Ubuntu.',
  'A direct drop-in of standard containers for MFC was slower on Windows', 'MFC recycles list nodes; <code>std::list</code> asks the heap every time',
  'Targetcore is moving its internal <code>CList</code> and <code>CMap</code> collections to standard C++. Swapping each one for its closest standard container made two of them slower on Windows. Both were rebuilt on <code>std::vector</code> and are now faster than MFC. Round 6 then measured the best container for each place together: no case is slower than MFC on either platform. One item is still watched: posting to a pump on Windows has a median 17% above MFC, within spread.',
- '<b>December 14 bake-off:</b> eight container designs re-measured on one clean base, three code placements on Windows and once on Ubuntu. The set from these rounds, with ring-buffer queues added, won on both platforms and is now the substitution branch. <a href="#bakeoff">Bake-off results</a>',
+ '<b>December 14 bake-off:</b> eight container designs re-measured on one clean base, three code placements on Windows and once on Ubuntu. The set from these rounds, with ring-buffer queues added, won on both platforms and was released as Targetcore 3.16.0 with Msgcore 4.1.0. <a href="#bakeoff">Bake-off results</a>',
  thero, "Time per operation as a percentage of MFC's time on Windows. Drop-in: round 1, <code>std::list</code>. Final: round 6, the whole best set measured together. Every case is explained further down.",
  tnav, tbody, '<a href="performance-msgcore.html">Msgcore results</a>')
 with open(DEST + 'performance.html', 'w', encoding='utf-8') as f: f.write(T)
@@ -204,7 +204,7 @@ M = page('Msgcore container performance',
  'A technical report on replacing MFC CList and CMap with standard C++ containers in Msgcore, a structured message store library, measured against the MFC originals on Windows and Linux. It explains why one registry got slower on Windows after a direct drop-in, the two fixes compared, and every benchmark case with a click-to-open explanation. Bar charts against an MFC baseline of 100%. Includes a December 14 bake-off re-measurement on Windows and Ubuntu.',
  'A direct drop-in was slower in one Msgcore registry on Windows', "MFC's <code>CMap</code> recycles its entries; <code>std::unordered_set</code> allocates one per entry",
  "Msgcore is moving its internal <code>CList</code> and <code>CMap</code> collections to standard C++. Swapping each for its closest standard container left Msgcore as fast as before everywhere except one place: building lists on Windows, where the heap's allocation registry now calls the heap for every entry. Of two fixes tried, an open-addressing set in a single vector brings it back to MFC's speed without side effects.",
- '<b>December 14 bake-off:</b> re-measured on one clean base, in three code placements on Windows and once on Ubuntu. The open-addressing registry and the standard containers held up on both, and they are on the substitution branch. <a href="#bakeoff">Bake-off results</a>',
+ '<b>December 14 bake-off:</b> re-measured on one clean base, in three code placements on Windows and once on Ubuntu. The open-addressing registry and the standard containers held up on both, and they were released as Msgcore 4.1.0 with Targetcore 3.16.0. <a href="#bakeoff">Bake-off results</a>',
  mhero, "Time per operation as a percentage of MFC's time on Windows. Drop-in: round 3. Pooled: round 4. Open addressing: round 5. The two lower cases never touch the registry: the pooled fix moved them anyway, the open-addressing fix did not.",
  mnav, mbody, '<a href="performance.html">Targetcore results</a>')
 with open(DEST + 'performance-msgcore.html', 'w', encoding='utf-8') as f: f.write(M)
