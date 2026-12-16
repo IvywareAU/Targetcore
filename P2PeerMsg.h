@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <deque>    // P2PeerMsgDeque
+#include <vector>
 
 #include "P2Peer.h"
 #include "Msgexception.h"
@@ -262,6 +263,11 @@ class Targetcore_EXT P2PeerMsg : public P3PmsgBSTR
         // one for anything that arrived from outside this process: it is what
         // makes the block walks run as an acceptance test rather than as a
         // debug-build assertion. P2Peerio::RecvP2PeerMsg does.
+        // NOTES: Throws only from the block walks, with the image detached,
+        //        so on a throw the buffer is still the caller's.  Once the
+        //        image is adopted nothing throws (since 2026-12-13): a caller
+        //        must then ask IsPrefixValid() and DELETE the message to
+        //        refuse it, never free the buffer itself.
         P2PeerMsg ( VBListIOmage *pIOmage, VBLsize nBufferLen );
 
         P2PeerMsg ( P2PmsgID pszMsgID );
@@ -397,6 +403,26 @@ class Targetcore_EXT P2PeerMsg : public P3PmsgBSTR
         HasRelayAttest ( );
       void
         ClearRelayAttest ( );
+      // The payload bytes a relay attestation covers
+      // NOTES: A message with a RAW payload (a blob under the Msg node, no
+      //        attributes or children - every P2PeerMsg32) is covered by
+      //        exactly Data()/DataSize(), as it always was, so its signature
+      //        is unchanged byte for byte. A message with an ID and a P3P
+      //        BODY (the Msg node's attributes and children - anything built
+      //        as new P2PeerMsg(L"Id") and filled through r_datn()) has no
+      //        such bytes: Data() throws for it. It is covered instead by a
+      //        canonical encoding of the body, the same on every platform
+      //        and unchanged by copying or relaying the message.
+      //      : vCanon is the caller's storage for that encoding. pvOut and
+      //        cbOut point either into the message or into vCanon.
+      //      : False, with nothing usable in pvOut, when the body holds
+      //        something the encoding does not cover (a list or vector
+      //        element, an unknown data type, nesting deeper than
+      //        kAttestMaxDepth). Never throws.
+      static constexpr int kAttestMaxDepth = 64;
+      bool
+        GetAttestPayload ( std::vector<unsigned char>& vCanon
+                         , const void *& pvOut, size_t& cbOut );
       // End-to-end scope - refer TMsg_Scp above.
       // NOTES: GetScopeOrDestin() is what a caller wants almost always: the
       //        address the ORIGIN addressed this to when one was stamped, and
@@ -453,9 +479,54 @@ class Targetcore_EXT P2PeerMsg : public P3PmsgBSTR
       bool
         IsSealed    ( size_t *pcbPlainHint = 0 );
       void
-        SetSealed   ( size_t cbPlainHint );
+        SetSealed   ( size_t cbPlainHint, bool bP3PBody = false );
       void
         ClearSealed ( );
+      // A sealed P3P BODY, rather than a sealed raw payload
+      // NOTES: A message with an ID and a P3P body (attributes and children
+      //        under the Msg node, built through r_datn()) has no raw payload
+      //        for the seal to encrypt, and before 2026-12-13 it was sent
+      //        UNSEALED: the seal path skipped DataSize() == 0. It is now
+      //        packed into bytes (PackP3PBody), sealed, and the Msg node left
+      //        holding only the sealed block; the marker's fifth byte, 'P',
+      //        says so. The destination opens it and rebuilds the body
+      //        (RestoreOpened), so a handler sees the tree it would have seen
+      //        unsealed.
+      //      : The fifth byte is in clear, so it is never trusted alone: the
+      //        sealed bytes also begin with a tag, inside the authenticated
+      //        plaintext, and a body is rebuilt only when both agree.
+      bool
+        IsSealedP3P ( );
+      // Has a message prefix: the root cell is a blob.  Ask it of a message
+      // built from an image that came from outside the process, and delete
+      // the message if it says no - refer the image constructors
+      bool
+        IsPrefixValid ( );
+      // Has a P3P body: attributes or children under the Msg node, or a
+      // value that is not a raw blob. Empty attribute or child nodes count
+      // as absent
+      bool
+        HasP3PBody  ( );
+      // Has anything a seal would have to hide: raw bytes or a P3P body
+      bool
+        HasBody     ( );
+      // The sealable bytes of a P3P body: a tag, then the image of a message
+      // carrying a copy of the body. False when there is no body, or on any
+      // failure. Never throws
+      bool
+        PackP3PBody ( std::vector<unsigned char>& vOut );
+      // Empties the Msg node of its attributes and children, after a seal
+      // has taken a copy of them
+      void
+        StripP3PBody ( );
+      // Puts an opened plaintext back as the payload: rebuilds the P3P body
+      // when the marker and the tag both say it is one, otherwise sets the
+      // raw bytes; then clears the marker. False, with the message's payload
+      // unspecified, when a body that says it is P3P does not rebuild (a
+      // wrong tag, or an image that fails the same acceptance walk a frame
+      // from the wire gets). Never throws
+      bool
+        RestoreOpened ( const unsigned char *pPlain, size_t cbPlain );
       //  THE PAYLOAD POINTER CARRIES NO ALIGNMENT GUARANTEE.  It addresses
       //  the application bytes where they sit INSIDE the packed message
       //  image, and that image is pack(1) throughout - so a payload begins
@@ -514,6 +585,11 @@ class Targetcore_EXT P2PeerMsg : public P3PmsgBSTR
       friend class P2PeerTarget;
       friend class P2PeerPump;
       friend class P2PeerMsgQue;
+
+      // The image constructors' prefix step, which must not throw once the
+      // image is adopted - refer P2PeerMsg.cpp
+      void
+        ClearPostedFromImage ( );
 
       // Constructors' addressing (F-P6-5): builds the Net item with Src and Dst
       // in one pass, on a message that HAS NO Net item yet.  The same item

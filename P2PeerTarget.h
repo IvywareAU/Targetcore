@@ -21,6 +21,16 @@
 //         single P2PeerHub
 //
 #pragma once
+
+//  Standard headers this file uses directly (P2PmsgSinkIDmap below).
+//  NOTES: Included here so the header compiles on its own, without relying on
+//         a precompiled stdafx.h having included them first.
+//       : They MUST come before the DEBUG_NEW define: the standard library
+//         uses placement new, which a macro named new would break.
+#include <map>
+#include <string>
+#include <utility>
+
 #ifndef NO_DEBUG_NEW
 #define new DEBUG_NEW
 #endif

@@ -17,6 +17,13 @@
 //  MsgexceptionLog declarations
 //
 #pragma once
+//  COleDateTime: from ATL on Windows, so the header compiles on its own there.
+//  Off Windows it is the MFC shim's (Platform/mfcshim.h, via stdafx.h), and
+//  there is no ATLComTime.h to include.
+#ifdef _WIN32
+#include <ATLComTime.h>
+#endif
+#include "Targetcore.h"                // Targetcore_EXT
 #include "Msgexception.h"
 
 

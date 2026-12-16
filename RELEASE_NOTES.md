@@ -3,6 +3,62 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## Unreleased (after 3.16.1; no version number assigned yet)
+
+Fixes found while building TargetcoreMFC's UiBinding (`TargetcoreMFC/UiBinding.md` 4.1 and
+4.8). No exported class layout changes. New exported methods: `P2PeerMsg::GetAttestPayload`,
+`IsSealedP3P`, `HasP3PBody`, `HasBody`, `PackP3PBody`, `StripP3PBody`, `RestoreOpened` and
+`IsPrefixValid`;
+`SetSealed` gains a defaulted `bP3PBody` parameter. The wire format of every message that already
+worked is unchanged.
+
+- **Relay attestation works for messages with an ID and a P3P body.** With `RequireRelayAuth` on
+  (the default) and an identity set, such a message (built as `new P2PeerMsg(L"Id")` and filled
+  through `r_datn()`) made the sending hub throw on its send path, and the **link dropped**. The
+  signature read `P2PeerMsg::Data()`, which only a raw payload (`P2PeerMsg32`) has. Both the
+  signature and the receiving check now cover `P2PeerMsg::GetAttestPayload`:
+  - a raw payload: exactly `Data()`/`DataSize()`, so those signatures are unchanged byte for byte;
+  - a P3P body: a canonical encoding of the body (names, types, values, attributes and children,
+    in order), the same on Windows and Linux and unchanged by copying or relaying.
+
+  A body the encoding cannot cover (a list or vector element, nesting deeper than 64) is sent
+  unattested, with a warning, as any message that cannot be signed is. The call on the send path is
+  now also guarded, so no exception from it can drop a link. Tests: `p2p_authancestor` phase 2b
+  (fails with exit 6 on the old code: "Receive failure"), and five `unit_suite` cases including a
+  golden vector.
+- **End-to-end sealing covers messages with an ID and a P3P body.** The seal skipped any message
+  whose `DataSize()` was 0, which is every P3P body, so a **relayed** one was sent unsealed with
+  `RequireSeal` on, silently.
+  - **Sender:** packs the body (a tag, then the image of a carrier message), seals it, strips the
+    body and marks the seal with a fifth byte, 'P'.
+  - **Destination:** rebuilds the body only when the marker and the tag inside the authenticated
+    plaintext agree.
+  - A sealed P3P body is only ever sent as the compact copy, so its stripped plaintext stays off
+    the wire. If the copy fails, the message is dropped.
+  - A raw payload is sealed exactly as before.
+  - **Needs this version at both ends** for P3P bodies: an older destination would hand the
+    packed image to the application as raw bytes.
+  - Tests: `p2p_sealwire` phase 3 (fails with the old check), and five `unit_suite` cases.
+- **Fixed: a double free on receive, reachable by any peer.** A frame whose root cell was not a
+  message prefix made `P2PeerMsg(VBListIOmage*, len)` throw after its base had adopted the image;
+  the image was freed by the base and again by the connection's cleanup. The image constructors no
+  longer throw after adoption (nor write the posted flag past a short prefix), and
+  `P2Peerio::RecvP2PeerMsg` refuses such a frame through the new `P2PeerMsg::IsPrefixValid()`,
+  freeing it once. Test: `p2p_fuzzframe` case 18 (reports the double free on the old code).
+- **Fixed, with Msgcore: a crash in the acceptance walk.** Some corrupted frames passed the heap
+  walk and crashed `AssertValid` in Release. Msgcore's `P3PmsgCurs::Goto` now checks each block of
+  an image heap before reading it. Test: two Release-only `unit_suite` cases flip every byte of a
+  frame and of a sealed body. Details in `TargetcoreMFC/UiBinding.md` 4.8.
+- **A swap to the UI thread that cannot be posted is reported, not lost.** `SwapContextP2Pmsg` now
+  hands the message to the window only when `PostMessage` succeeds. When it fails, the message is
+  released, and its source gets `P2Pevent_UNDELIVERABLE` naming the `PostMessage` error. An
+  exception message is dropped with a trace instead, so reports cannot cascade. Before, the message
+  leaked silently (8 heap blocks per message, measured). Test: `TargetcoreSuite` "a swap to a
+  destroyed window is reported undeliverable and does not leak". Windows only; off Windows
+  `PostMessage` is a stub that always succeeds.
+- **`TargetcoreLog.h`, `P2PeerTarget.h` and `P2PmsgMaps.h` compile on their own.** They relied on
+  `stdafx.h` and on include order. `ATLComTime.h` is included on Windows only.
+
 ## 3.16.1
 
 A patch release with one fix. The flat C API, every exported class layout and every wire format are

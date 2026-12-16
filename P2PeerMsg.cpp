@@ -25,6 +25,10 @@
 #include "stdafx.h"
 #include "P2PeerMsg.h"
 #include "Msgexception.h"
+#include "MsgCurs.h"
+
+#include <cstring>
+#include <memory>
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -109,13 +113,67 @@ P2PeerMsg::P2PeerMsg ( const VBListIOmage& oIOmage )
     pPrefix->uiState &= ~P2PeerMsgState_Posted;
 }
 
+//
+//  Clears the posted flag of a message built from an image, without throwing
+//  NOTES: For the two constructors that ADOPT an image.  They used to read the
+//         prefix with c_vBlob(), which throws when the prefix cell is not a
+//         blob - and by then the base had adopted the image, so the base's
+//         destructor freed it while the caller, told "a failed create leaves
+//         the buffer yours" (P3PmsgBSTR's contract), freed it again.  A frame
+//         from any peer with that one byte wrong was a double free in the
+//         receiver (P2Peerio::RecvP2PeerMsg; reproduced 2026-12-13 on Linux
+//         Release, TargetcoreMFC/UiBinding.md 4.8).  These constructors now
+//         never throw after adoption; a caller that took the image from
+//         outside asks IsPrefixValid() and deletes the message to refuse it,
+//         which frees the image once.
+//       : The flag is cleared only when the blob is long enough to hold it.
+//         The old code wrote it at this build's offset whatever the blob's
+//         length, which for a short blob was a write past its end
+void
+P2PeerMsg::ClearPostedFromImage ( )
+{
+    if ( !IsPrefixValid ( ) )
+      return;
+    const size_t cbNeed = offsetof(P2PeerMsgPrefix, uiState) + sizeof(UINT16);
+    if ( r_data().c_size ( ) < cbNeed )
+      return;
+    P2PeerMsgPrefix *pPrefix = (P2PeerMsgPrefix *)r_data().c_vBlob();
+    UINT16 uiState = 0;
+    std::memcpy ( &uiState, &pPrefix->uiState, sizeof(uiState) );
+    uiState &= ~P2PeerMsgState_Posted;
+    std::memcpy ( &pPrefix->uiState, &uiState, sizeof(uiState) );
+}
+
+//
+//  Reports whether the message has a prefix at all: its root cell is a blob
+//  NOTES: Not its length.  The prefix holds a DWORD_PTR, so a 32-bit peer's
+//         is shorter than a 64-bit one's; length is left to the accessors, as
+//         it was.  What this refuses is a root that is not a blob, which no
+//         P2PeerMsg ever sends and which every prefix accessor would throw on
+bool
+P2PeerMsg::IsPrefixValid ( )
+{
+    try
+    {
+      const UCHAR uType = r_data().DataType ( );
+      return uType >= VBLockData_BLOB08 && uType <= VBLockData_BLOB32var;
+    }
+    catch ( P2Pevent *pEVT )
+    {
+      if ( pEVT ) pEVT -> Cancel ( false );
+    }
+    catch ( ... )
+    {
+    }
+    return false;
+}
+
 P2PeerMsg::P2PeerMsg ( VBListIOmage *pIOmage )
          : P3PmsgBSTR( pIOmage )
 {
     // Firstly
     RenderThisSafe ( );
-    P2PeerMsgPrefix *pPrefix = (P2PeerMsgPrefix *)r_data().c_vBlob();
-    pPrefix->uiState &= ~P2PeerMsgState_Posted;
+    ClearPostedFromImage ( );            // never throws: refer its notes
 }
 
 P2PeerMsg::P2PeerMsg ( VBListIOmage *pIOmage, VBLsize nBufferLen )
@@ -128,8 +186,7 @@ P2PeerMsg::P2PeerMsg ( VBListIOmage *pIOmage, VBLsize nBufferLen )
     //  is what the pointer-only form cannot do because it does not know where
     //  the image ends. See P2Peerio::RecvP2PeerMsg stage 4.
     RenderThisSafe ( );
-    P2PeerMsgPrefix *pPrefix = (P2PeerMsgPrefix *)r_data().c_vBlob();
-    pPrefix->uiState &= ~P2PeerMsgState_Posted;
+    ClearPostedFromImage ( );            // never throws: refer its notes
 }
 
 P2PeerMsg::P2PeerMsg ( P2PmsgID pszMsgID )
@@ -1630,6 +1687,478 @@ P2PeerMsg::HasRelayAttest ( )
 //       : Displaced by an empty blob rather than erased, as ClearSealed does
 //         and for its reason.  GetRelayAttest treats an empty block as absent
 //
+//
+//  The canonical encoding of a P3P body, for relay attestation
+//  NOTES: WHY NOT THE IMAGE BYTES. The body lives in the message's heap, and
+//         its blocks hold heap-relative links to their siblings and children.
+//         Those change whenever a hop copies the message (operator=, the
+//         compaction after a seal), so the same body would sign differently
+//         on each side. The encoding below depends only on what the body
+//         says.
+//       : WHAT IT IS. A fixed tag, then the Msg node walked depth first. Per
+//         item: its name, its data type and value, then its attributes and
+//         its children, each as a count followed by the items in order.
+//         Lengths and counts are 32-bit little-endian; numbers are their
+//         64-bit little-endian value; floating values are their IEEE bits.
+//         Names and wide strings are their UTF-16 code units, which is how
+//         Msgcore stores them on every platform (P2PWCHAR, §4.2) - read back
+//         through the widening accessors and split again above U+FFFF, so a
+//         4-byte wchar_t produces the same units a 2-byte one does. Narrow
+//         strings and blobs are their stored bytes.
+//       : THE DATA TYPE IS PART OF IT, so an INT32 5 and an INT64 5 are
+//         different bodies, as they are to any reader.
+namespace
+{
+    const char kAttestTag[] = "P2PeerMsg.P3P.v1";
+
+    void
+    CanonU32 ( std::vector<unsigned char>& v, UINT32 n )
+    {
+        for ( int i = 0; i < 4; i++ )
+          v.push_back ( (unsigned char)( n >> ( 8 * i ) ) );
+    }
+    void
+    CanonU64 ( std::vector<unsigned char>& v, UINT64 n )
+    {
+        for ( int i = 0; i < 8; i++ )
+          v.push_back ( (unsigned char)( n >> ( 8 * i ) ) );
+    }
+    void
+    CanonBytes ( std::vector<unsigned char>& v, const void *pv, size_t cb )
+    {
+        CanonU32 ( v, (UINT32)cb );
+        if ( pv && cb )
+          v.insert ( v.end(), (const unsigned char *)pv, (const unsigned char *)pv + cb );
+    }
+
+    //  Appends wide characters as UTF-16 code units, stopping after nUnits
+    //  units, or at a NUL when nUnits is (size_t)-1. Returns false if the
+    //  source runs out first (it never should: the units came from the store)
+    bool
+    CanonUnits ( std::vector<UINT16>& vUnits, const wchar_t *psz, size_t nUnits )
+    {
+        if ( !psz )
+          return nUnits == 0 || nUnits == (size_t)-1;
+        const bool bToNul = nUnits == (size_t)-1;
+        size_t i = 0;
+        while ( bToNul ? psz[i] != 0 : vUnits.size() < nUnits )
+        {
+          const UINT32 c = (UINT32)psz[i++];
+          if ( c > 0xFFFF && c <= 0x10FFFF )
+          {
+            vUnits.push_back ( (UINT16)( 0xD800 + ( ( c - 0x10000 ) >> 10 ) ) );
+            vUnits.push_back ( (UINT16)( 0xDC00 + ( ( c - 0x10000 ) & 0x3FF ) ) );
+          }
+          else
+            vUnits.push_back ( (UINT16)c );
+          if ( !bToNul && i > nUnits )   // more characters than units: not ours
+            return false;
+        }
+        return bToNul || vUnits.size() == nUnits;
+    }
+    void
+    CanonPutUnits ( std::vector<unsigned char>& v, const std::vector<UINT16>& vUnits )
+    {
+        CanonU32 ( v, (UINT32)vUnits.size() );
+        for ( UINT16 u : vUnits )
+        {
+          v.push_back ( (unsigned char)( u & 0xFF ) );
+          v.push_back ( (unsigned char)( u >> 8 ) );
+        }
+    }
+
+    bool
+    CanonData ( std::vector<unsigned char>& v, const P3PmsgData& oData )
+    {
+        const UCHAR uType = oData.DataType ( );
+        v.push_back ( uType );
+        switch ( uType )
+        {
+          case VBLockData_NULL:
+            return true;
+          case VBLockData_INT08:  case VBLockData_UINT08:
+          case VBLockData_INT16:  case VBLockData_UINT16:
+          case VBLockData_INT32:  case VBLockData_UINT32:
+          case VBLockData_INT64:
+          {
+            INT64 iValue    = 0;
+            bool  bUnsigned = false;
+            if ( !oData.ReadAnyInt ( iValue, bUnsigned ) )
+              return false;
+            CanonU64 ( v, (UINT64)iValue );
+            return true;
+          }
+          case VBLockData_UINT64:
+            CanonU64 ( v, oData.c_uint64 ( ) );
+            return true;
+          case VBLockData_TIME32:
+            CanonU64 ( v, (UINT64)oData.c_time ( ) );
+            return true;
+          case VBLockData_TIME64:
+            CanonU64 ( v, (UINT64)oData.c_time64 ( ) );
+            return true;
+          case VBLockData_FLOAT:
+          {
+            const float f = oData.c_float ( );
+            UINT32 n = 0;
+            std::memcpy ( &n, &f, sizeof(n) );
+            CanonU32 ( v, n );
+            return true;
+          }
+          case VBLockData_DOUBLE:
+          {
+            const double d = oData.c_double ( );
+            UINT64 n = 0;
+            std::memcpy ( &n, &d, sizeof(n) );
+            CanonU64 ( v, n );
+            return true;
+          }
+          case VBLockData_BOOL:
+            v.push_back ( oData.c_bool ( ) ? 1 : 0 );
+            return true;
+          case VBLockData_WCHAR:
+          {
+            const wchar_t sz[2] = { oData.c_wchar ( ), 0 };
+            std::vector<UINT16> vUnits;
+            CanonUnits ( vUnits, sz, (size_t)-1 );
+            if ( sz[0] == 0 )
+              vUnits.push_back ( 0 );
+            CanonPutUnits ( v, vUnits );
+            return true;
+          }
+          case VBLockData_GUID:
+            CanonBytes ( v, oData.c_vGUID ( ), 16 );
+            return true;
+          case VBLockData_WSTR08: case VBLockData_WSTR08var:
+          case VBLockData_WSTR16: case VBLockData_WSTR16var:
+          case VBLockData_WSTR32: case VBLockData_WSTR32var:
+          {
+            // c_size() is the stored bytes, so the stored unit count
+            const size_t nUnits = oData.c_size ( ) / 2;
+            std::vector<UINT16> vUnits;
+            vUnits.reserve ( nUnits );
+            if ( !CanonUnits ( vUnits, oData.c_wstr ( ), nUnits ) )
+              return false;
+            CanonPutUnits ( v, vUnits );
+            return true;
+          }
+          case VBLockData_BSTR08: case VBLockData_BSTR08var:
+          case VBLockData_BSTR16: case VBLockData_BSTR16var:
+          case VBLockData_BSTR32: case VBLockData_BSTR32var:
+            CanonBytes ( v, oData.c_str ( ), oData.c_size ( ) );
+            return true;
+          case VBLockData_BLOB08: case VBLockData_BLOB08var:
+          case VBLockData_BLOB16: case VBLockData_BLOB16var:
+          case VBLockData_BLOB32: case VBLockData_BLOB32var:
+          {
+            const size_t cb = oData.c_size ( );
+            std::vector<unsigned char> vBlob ( cb ? cb : 1 );
+            const size_t cbGot = cb ? oData.c_vBlobCopy ( &vBlob[0], cb ) : 0;
+            CanonBytes ( v, &vBlob[0], cbGot );
+            return true;
+          }
+        }
+        return false;                        // a type this encoding does not know
+    }
+
+    bool CanonItem ( std::vector<unsigned char>& v, P3PmsgItem& oItem, int nDepth );
+
+    template <class TNode>
+    bool
+    CanonChildren ( std::vector<unsigned char>& v, TNode& oNode, int nDepth )
+    {
+        // Counted first, then written, so the count is not a guess
+        P3PmsgCurs oCount ( oNode );
+        UINT32 n = 0;
+        while ( oCount.Goto ( (int)n ) )
+        {
+          if ( !oCount.IsItem ( ) )
+            return false;                    // a list or vector element
+          ++n;
+        }
+        CanonU32 ( v, n );
+        P3PmsgCurs oCurs ( oNode );
+        for ( UINT32 i = 0; i < n; i++ )
+          if ( !oCurs.Goto ( (int)i ) || !CanonItem ( v, oCurs.r_item ( ), nDepth + 1 ) )
+            return false;
+        return true;
+    }
+
+    bool
+    CanonItem ( std::vector<unsigned char>& v, P3PmsgItem& oItem, int nDepth )
+    {
+        if ( nDepth > P2PeerMsg::kAttestMaxDepth )
+          return false;
+        std::vector<UINT16> vName;
+        CanonUnits ( vName, oItem.c_name ( ), (size_t)-1 );
+        CanonPutUnits ( v, vName );
+        if ( !CanonData ( v, oItem.r_data ( ) ) )
+          return false;
+        // Asked before r_Attr/r_Desc, which would create an empty node in a
+        // message that is about to be signed or has just been received.
+        // An EMPTY node counts as absent: a seal leaves empty ones behind
+        // (StripP3PBody), and copying a message may or may not carry them,
+        // so they must not change what is signed
+        if ( oItem.IsAttributed ( ) && oItem.r_Attr().GetCount ( ) > 0 )
+        {
+          v.push_back ( 1 );
+          if ( !CanonChildren ( v, oItem.r_Attr ( ), nDepth ) )
+            return false;
+        }
+        else
+          v.push_back ( 0 );
+        if ( oItem.IsDescendant ( ) && oItem.r_Desc().GetCount ( ) > 0 )
+        {
+          v.push_back ( 1 );
+          if ( !CanonChildren ( v, oItem.r_Desc ( ), nDepth ) )
+            return false;
+        }
+        else
+          v.push_back ( 0 );
+        return true;
+    }
+}
+
+//
+//  Chooses and, for a P3P body, builds the bytes a relay attestation covers
+//  NOTES: Refer the header. The raw case is decided exactly as before - a
+//         blob under the Msg node - so no existing signature changes; it is
+//         only a body with attributes or children that now has an answer,
+//         where Data() used to throw on the send path and drop the link.
+//       : A blob WITH attributes or children is encoded whole, so nothing in
+//         the message escapes the signature.
+bool
+P2PeerMsg::GetAttestPayload ( std::vector<unsigned char>& vCanon
+                            , const void *& pvOut, size_t& cbOut )
+{
+    pvOut = 0;
+    cbOut = 0;
+    vCanon.clear ( );
+    try
+    {
+      if ( !Exists ( VBLockBSTR_MSG ) )
+      {
+        static const unsigned char s_bNone = 0;
+        pvOut = &s_bNone;                     // no payload at all: zero bytes
+        return true;
+      }
+      P3PmsgItem& oBody = r_item ( VBLockBSTR_MSG );
+      const UCHAR uType = oBody.r_data().DataType ( );
+      const bool  bBlob = uType >= VBLockData_BLOB08 && uType <= VBLockData_BLOB32var;
+      if ( bBlob && !HasP3PBody ( ) )
+      {
+        pvOut = Data ( );
+        cbOut = DataSize ( );
+        return true;
+      }
+      vCanon.reserve ( 256 );
+      vCanon.insert ( vCanon.end(), kAttestTag, kAttestTag + sizeof(kAttestTag) );
+      if ( !CanonItem ( vCanon, oBody, 0 ) )
+      {
+        vCanon.clear ( );
+        return false;
+      }
+      pvOut = &vCanon[0];
+      cbOut = vCanon.size ( );
+      return true;
+    }
+    catch ( P2Pevent *pEVT )
+    {
+      if ( pEVT )
+        pEVT -> Cancel ( false );
+    }
+    catch ( ... )
+    {
+    }
+    vCanon.clear ( );
+    pvOut = 0;
+    cbOut = 0;
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////
+//  P3P bodies and the end-to-end seal
+//  NOTES: Refer the header ("A sealed P3P BODY").  Before 2026-12-13 the seal
+//         looked only at the raw payload, and a message with an ID and a P3P
+//         body has none, so it went UNSEALED on a relayed route even with
+//         RequireSeal on (TargetcoreMFC/UiBinding.md 4.8).
+
+namespace
+{
+    //  Begins the sealed plaintext of a P3P body, inside the authenticated
+    //  bytes.  The marker's fifth byte says the same thing in clear
+    const char kSealP3PTag[] = "P2PeerMsg.P3P.seal";
+}
+
+bool
+P2PeerMsg::HasP3PBody ( )
+{
+    try
+    {
+      if ( !Exists ( VBLockBSTR_MSG ) )
+        return false;
+      P3PmsgItem& oBody = r_item ( VBLockBSTR_MSG );
+      if ( oBody.IsAttributed() && oBody.r_Attr().GetCount() > 0 )
+        return true;
+      if ( oBody.IsDescendant() && oBody.r_Desc().GetCount() > 0 )
+        return true;
+      const UCHAR uType = oBody.r_data().DataType ( );
+      return uType != VBLockData_NULL &&
+             !( uType >= VBLockData_BLOB08 && uType <= VBLockData_BLOB32var );
+    }
+    catch ( P2Pevent *pEVT )
+    {
+      if ( pEVT ) pEVT -> Cancel ( false );
+    }
+    catch ( ... )
+    {
+    }
+    return false;
+}
+
+bool
+P2PeerMsg::HasBody ( )
+{
+    return HasP3PBody ( ) || DataSize ( ) > 0;
+}
+
+//
+//  Packs a P3P body into sealable bytes
+//  NOTES: The body is copied into a carrier message of its own, and the
+//         carrier's image is the bytes: the same image a frame carries, so
+//         the destination rebuilds it with the constructor the receive path
+//         uses for frames from outside the process, acceptance walk included
+//       : The carrier is trimmed first, so its free space is not packed
+bool
+P2PeerMsg::PackP3PBody ( std::vector<unsigned char>& vOut )
+{
+    vOut.clear ( );
+    if ( !HasP3PBody ( ) )
+      return false;
+    try
+    {
+      P2PeerMsg oCarrier ( L"P3PSeal" );
+      oCarrier.r_item(VBLockBSTR_MSG) = r_item ( VBLockBSTR_MSG );
+      oCarrier.TrimP2Piomage ( );
+      oCarrier.PrepareP2Piomage ( ~(DWORD)0 );
+      const UINT n = oCarrier.P2PiomageSize ( );
+      const unsigned char *p = (const unsigned char *)oCarrier.P2Piomage ( );
+      if ( p && n )
+      {
+        vOut.reserve ( sizeof(kSealP3PTag) + n );
+        vOut.insert ( vOut.end(), kSealP3PTag, kSealP3PTag + sizeof(kSealP3PTag) );
+        vOut.insert ( vOut.end(), p, p + n );
+      }
+      oCarrier.ReleaseP2Piomage ( );
+      return !vOut.empty ( );
+    }
+    catch ( P2Pevent *pEVT )
+    {
+      if ( pEVT ) pEVT -> Cancel ( false );
+    }
+    catch ( ... )
+    {
+    }
+    vOut.clear ( );
+    return false;
+}
+
+void
+P2PeerMsg::StripP3PBody ( )
+{
+    if ( !Exists ( VBLockBSTR_MSG ) )
+      return;
+    P3PmsgItem& oBody = r_item ( VBLockBSTR_MSG );
+    if ( oBody.IsAttributed() )
+      oBody.r_Attr().Truncate ( );
+    if ( oBody.IsDescendant() )
+      oBody.r_Desc().Truncate ( );
+    // NOTES: Left an EMPTY BLOB, not the body's NULL (or other) value: the
+    //        sealed block goes in next through SetData, whose c_vBlob writer
+    //        expects a blob cell and asserts on any other
+    oBody.r_data() = P3PmsgData ( (const void *)0, 0, VBLockData_BLOB16 );
+}
+
+//
+//  Puts an opened plaintext back
+//  NOTES: Both opening paths (P2PeerCon::OpenAppMsgInbound, at the
+//         destination, and VNetMountOut, at a mount) come here, so they
+//         cannot disagree about what a sealed P3P body is.
+//       : The plaintext was authenticated by the seal, so a P3P body that
+//         does not rebuild came from a peer holding a valid key - a bug or an
+//         attack, refused either way.  The image still gets the full
+//         acceptance walk (the two-argument constructor) and then the bounded
+//         AssertValid, exactly as a frame from the wire does
+//       : A P3P marker without the tag, or the tag without the marker, is
+//         refused: a flipped marker byte must not turn a raw payload into a
+//         tree or a tree into an application's bytes
+bool
+P2PeerMsg::RestoreOpened ( const unsigned char *pPlain, size_t cbPlain )
+{
+    const bool bMarkedP3P = IsSealedP3P ( );
+    const bool bTagged    = pPlain && cbPlain > sizeof(kSealP3PTag) &&
+                            std::memcmp ( pPlain, kSealP3PTag, sizeof(kSealP3PTag) ) == 0;
+    try
+    {
+      if ( !bMarkedP3P )
+      {
+        if ( bTagged )
+          return false;                       // a tree where raw bytes were declared
+        SetData ( c_name ( ), pPlain, (P2Psize_t)cbPlain );
+        ClearSealed ( );
+        return true;
+      }
+      if ( !bTagged )
+        return false;
+
+      // The image, copied out to storage this function aligned and owns
+      const size_t nImage = cbPlain - sizeof(kSealP3PTag);
+      std::vector<UINT64> vAligned ( ( nImage + sizeof(UINT64) - 1 ) / sizeof(UINT64) + 1 );
+      std::memcpy ( &vAligned[0], pPlain + sizeof(kSealP3PTag), nImage );
+      // NOTES: VBListIOmage, the type P2Piomage names: inside a member of
+      //        this class, P2Piomage is P3PmsgBSTR's method of that name
+      VBListIOmage *pDup = Msgiomage_Duplicate ( *(const VBListIOmage *)&vAligned[0], (VBLsize)nImage );
+      if ( !pDup )
+        return false;
+      // NOTES: A P3PmsgBSTR, NOT a P2PeerMsg.  P2PeerMsg's constructor
+      //        reads the message prefix AFTER its base has adopted the
+      //        image, and a corrupted prefix throws there - with the base's
+      //        destructor then freeing the image, so a caller that frees it
+      //        too ("a failed create leaves it ours") frees it twice.  Found
+      //        2026-12-13 by flipping bytes in a packed body on Linux
+      //        Release: "free(): double free detected".  The base alone throws
+      //        only from the validating walk, which detaches the image first,
+      //        so on any throw here the image is still ours to free.
+      //      : P2Peerio::RecvP2PeerMsg relies on the same "ours on throw"
+      //        rule with a P2PeerMsg, for frames from any peer - recorded in
+      //        UiBinding.md 4.8 as a separate kernel finding, not changed here
+      std::unique_ptr<P3PmsgBSTR> spCarrier;
+      try
+      {
+        spCarrier.reset ( new P3PmsgBSTR ( pDup, (VBLsize)P2Piomage_Sizeof ( pDup ) ) );
+      }
+      catch ( ... )
+      {
+        P2Piomage_Release ( pDup );           // detached by the failed walk: ours
+        throw;
+      }
+      spCarrier -> AssertValid ( );
+      if ( !spCarrier->Exists ( VBLockBSTR_MSG ) )
+        return false;
+      r_item(VBLockBSTR_MSG) = spCarrier->r_item ( VBLockBSTR_MSG );
+      ClearSealed ( );
+      return true;
+    }
+    catch ( P2Pevent *pEVT )
+    {
+      if ( pEVT ) pEVT -> Cancel ( false );
+    }
+    catch ( ... )
+    {
+    }
+    return false;
+}
+
 void
 P2PeerMsg::ClearRelayAttest ( )
 {
@@ -1683,7 +2212,7 @@ P2PeerMsg::IsSealed ( size_t *pcbPlainHint )
       //  Four bytes, big-endian, read a byte at a time. The payload pointer
       //  carries no alignment guarantee (F-S5-3) and this one is no different
       //  for being small.
-      if ( pcbPlainHint && cb == 4 )
+      if ( pcbPlainHint && ( cb == 4 || cb == 5 ) )   // 5: a sealed P3P body
       {
         const unsigned char *p = (const unsigned char *)pv;
         *pcbPlainHint = ( (size_t)p[0] << 24 ) | ( (size_t)p[1] << 16 )
@@ -1702,24 +2231,45 @@ P2PeerMsg::IsSealed ( size_t *pcbPlainHint )
 //               Plaintext length before sealing
 //
 void
-P2PeerMsg::SetSealed ( size_t cbPlainHint )
+P2PeerMsg::SetSealed ( size_t cbPlainHint, bool bP3PBody )
 {
     // Network node may not exist
     if ( !Exists(VBLockBSTR_NET) )
       InitItem ( VBLockBSTR_NET, P3PmsgData() );
 
-    unsigned char aLen[4];
+    // NOTES: Four bytes for a raw payload, exactly as before 2026-12-13, so a
+    //        raw seal is unchanged on the wire. A P3P body adds a fifth, 'P'
+    unsigned char aLen[5];
     aLen[0] = (unsigned char)( ( cbPlainHint >> 24 ) & 0xFF );
     aLen[1] = (unsigned char)( ( cbPlainHint >> 16 ) & 0xFF );
     aLen[2] = (unsigned char)( ( cbPlainHint >>  8 ) & 0xFF );
     aLen[3] = (unsigned char)(   cbPlainHint         & 0xFF );
+    aLen[4] = 'P';
+    const size_t cbMark = bP3PBody ? 5 : 4;
 
     P3PmsgItem& oItemAddr = r_item(VBLockBSTR_NET);
     if ( oItemAddr.Exists(TMsg_Sld) )
-      oItemAddr[TMsg_Sld].r_data() = P3PmsgData(aLen,sizeof(aLen),VBLockData_BLOB08);
+      oItemAddr[TMsg_Sld].r_data() = P3PmsgData(aLen,cbMark,VBLockData_BLOB08);
     else
       oItemAddr += P3PmsgField ( TMsg_Sld
-                               , P3PmsgData(aLen,sizeof(aLen),VBLockData_BLOB08) );
+                               , P3PmsgData(aLen,cbMark,VBLockData_BLOB08) );
+}
+
+//
+//  Reports whether the sealed payload is a P3P body
+//  NOTES: The marker's fifth byte.  A hint only: RestoreOpened also requires
+//         the tag inside the authenticated plaintext
+bool
+P2PeerMsg::IsSealedP3P ( )
+{
+    if ( !Exists(VBLockBSTR_NET) )
+      return false;
+    P3PmsgItem& oItemAddr = r_item(VBLockBSTR_NET);
+    const void *pv = 0;
+    size_t      cb = 0;
+    if ( !NetBlobRead(oItemAddr, TMsg_Sld, &pv, &cb) || !pv || cb != 5 )
+      return false;
+    return ((const unsigned char *)pv)[4] == 'P';
 }
 
 //

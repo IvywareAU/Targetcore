@@ -941,6 +941,23 @@ STAGE4:
       if ( pIOmage )
         pIOmage -> oSync.uiSync1 = 0;
 
+      // A frame whose root is not a message prefix
+      // NOTES: Refused HERE, after the message owns the image, by deleting the
+      //        message - which frees the image exactly once.  Until 2026-12-13
+      //        the constructor threw on it after adopting the image, the base
+      //        destructor freed the image, and the OVERLAPPEDcon freed it
+      //        again: a double free any peer could cause with one byte
+      //        (TargetcoreMFC/UiBinding.md 4.8).  The connection drops, as for
+      //        every other frame that fails its checks
+      if ( !pMsg->IsPrefixValid ( ) )
+      {
+        delete pMsg;
+        EVERR->Module (__FUNCTION__)->AFPeerio(this)
+             ->Message_T("Received frame has no message prefix")
+             ->Advice_T ("Connection dropped out")
+             ->Throw();
+      }
+
       // Tidy up, and
       return pMsg;
     }

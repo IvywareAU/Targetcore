@@ -4696,6 +4696,74 @@ TranslateP2Pmsg ( P2Pmsg *pP2Pmsg )
     return;
 }
 
+//
+//  Reports a P2PeerMsg that could not be posted to its window's thread
+//  NOTES: UiBinding step 4 (TargetcoreMFC/UiBinding.md, 4.1).  The window
+//         swap used to ignore PostMessage's result and drop its pointer to
+//         the message either way, so a destroyed window or a full message
+//         queue (10,000 posts) lost the message with no report and leaked
+//         it.  The caller now keeps the P2Pmsg, DispatchP2Pmsg releases it,
+//         and the source is told here, as RouteP2PeerMsg tells it about an
+//         address it could not reach.
+//       : The responder IS the message's destination here: the swap only
+//         happens for a message a handler of this hub has already accepted.
+//         So the report ExceptionFactory sources from that destination is
+//         the truth, unlike the routing case F-S9-1 records.
+//       : An exception that cannot be delivered is the end of the line, as
+//         in RouteP2PeerMsg: reporting it would answer a report, and that
+//         is how the undeliverable cascade began.  Traced and dropped.
+//       : NEVER THROWS.  This runs inside DispatchP2Pmsg's swap, which is
+//         already handling a failure.
+//
+//  Parameters:  P2PeerMsg *pMsg
+//               The message that was not posted.  Not released here
+//
+//               P2PeerTarget *pTarget
+//               The target whose handler asked for the swap
+//
+//               DWORD dwError
+//               GetLastError() from the failed PostMessage
+//
+static void
+ReportSwapUndeliverable ( P2PeerMsg *pMsg, P2PeerTarget *pTarget, DWORD dwError )
+{
+    if ( !pMsg || !pTarget )
+      return;
+    P2Pevent *pEVT = 0;
+    try
+    {
+      if ( pMsg->Map_MatchName ( P2Pmsg_Exception ) )
+      {
+        if ( IsEVTRC )
+          EVTRC->MODULE->AFPmsg(pMsg)
+               ->Message_T("Exception not posted to its window's thread: "
+                           "dropped, there is nobody to report it to")
+               ->Group("P2P")
+               ->Cancel();
+        return;
+      }
+      pEVT =
+      EVERR->MODULE
+           ->Message(L"Message[%s] from [%s] not deliverable to its window's thread"
+                    , pMsg->c_name(), pMsg->GetSource() )
+           ->Advice (L"PostMessage failed, error %lu: the window was destroyed, "
+                     L"or its thread's message queue is full", (unsigned long)dwError )
+           ->HResult(P2Pevent_UNDELIVERABLE)
+           ->Group("P2P");
+      pTarget -> PostP2PeerMsg ( pMsg->ExceptionFactory ( pEVT ) );
+    }
+    catch ( P2Pevent *pThrown )
+    {
+      if ( pThrown && pThrown != pEVT )
+        pThrown -> Cancel ( false );
+    }
+    catch ( ... )
+    {
+    }
+    if ( pEVT )
+      pEVT -> Cancel ( false );
+}
+
 static mapRESULT
 SwapContextP2Pmsg ( P2Pmsg **ppP2Pmsg, P2PmsgPump *pP2PmsgPump )
 {
@@ -4720,9 +4788,20 @@ SwapContextP2Pmsg ( P2Pmsg **ppP2Pmsg, P2PmsgPump *pP2PmsgPump )
       pP2Pmsg -> pTarget = spContext -> pTarget;
       if ( pP2Pmsg->pCon )
         pP2Pmsg -> bNotify = true;
-      PostMessage ( spContext->hWnd, spContext->nWM_APP
-                  ,(WPARAM)pP2Pmsg,(LPARAM)0 );
-      *ppP2Pmsg = 0;
+      // NOTES: Only a successful post hands the P2Pmsg to the window.  On
+      //        failure it stays with DispatchP2Pmsg, which releases it at
+      //        its tail (signalling hEventHub if bNotify, as a posted one
+      //        would when handled), and a P2PeerMsg is reported to its
+      //        source.  mapResult stays TRUE, so the dispatch does not loop
+      if ( PostMessage ( spContext->hWnd, spContext->nWM_APP
+                       ,(WPARAM)pP2Pmsg,(LPARAM)0 ) )
+        *ppP2Pmsg = 0;
+      else
+      {
+        const DWORD dwError = GetLastError ( );
+        if ( pP2Pmsg->nCode == CN_P2PeerMsg && pP2Pmsg->pMsg )
+          ReportSwapUndeliverable ( pP2Pmsg->pMsg, spContext->pTarget, dwError );
+      }
     }
 
     // Swap P2PmsgPump context

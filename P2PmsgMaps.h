@@ -23,6 +23,7 @@
 #pragma   once
 
 #include "MsgCollectors.h"
+#include "P2Peer.h"                    // P2PmsgCN, P2Pmsg_t
 
 //  Post VS2005 Microsoft introduced requirement that ATL/MFC code should use
 //  standard pointer to member with syntax &MyClass::MyMethod, instead

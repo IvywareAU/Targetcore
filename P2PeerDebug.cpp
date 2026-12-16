@@ -1616,8 +1616,15 @@ namespace
                     }
                     catch ( ... )
                     {
-                        delete[] pBuf;
+                        delete[] pBuf;           // the walk detached it: still ours
                         return fail ( "badvalue", "the image failed the frame checks" );
+                    }
+                    //  Adopted now: refused by deleting the message, which frees
+                    //  the buffer once (refer the image constructor's notes)
+                    if ( !pNew->IsPrefixValid ( ) )
+                    {
+                        delete pNew;
+                        return fail ( "badvalue", "the image has no message prefix" );
                     }
                     try
                     {

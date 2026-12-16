@@ -105,7 +105,23 @@ CompactSealed ( P2PeerMsg *pMsg, size_t nOverhead )
       pCompact = 0;
     }
     if ( !pCompact )
+    {
+      //  A sealed P3P BODY is not sent from its own heap: the attributes and
+      //  children the seal stripped still lie there unzeroed, and the frame
+      //  is the whole heap.  A raw payload was zeroed where it lay, so it may
+      if ( pMsg -> IsSealedP3P ( ) )
+      {
+        EVERR->Module (__FUNCTION__)
+             ->Message(_T("Sealed [%s] not sent: its compact copy failed, and "
+                          "its own heap still holds the plaintext body")
+                      , pMsg->c_name ( ) ? pMsg->c_name ( ) : L"?" )
+             ->Advice_T ("Message dropped; the link stays up")
+             ->Display()->SetLast();
+        delete pMsg;
+        return 0;
+      }
       return pMsg;
+    }
     delete pMsg;
     return pCompact;
 }
@@ -958,8 +974,28 @@ ASSERT(m_eP2PeerConMode!=P2PeerCon_SERVICE);
           //        application threads and left from exactly one
           //      : Does nothing at all unless the hub requires attestation.
           //        Refer AttestAppMsgOutbound
+          //      : GUARDED. AttestAppMsgOutbound promises not to throw, and
+          //        an exception leaving here would end this completion as a
+          //        connection failure - one message dropping the LINK. That
+          //        happened, for every message with an ID and a P3P body,
+          //        until 2026-12-13: the signature read Data(), which throws
+          //        for such a body (TargetcoreMFC UiBinding.md 4.8). The
+          //        payload is now P2PeerMsg::GetAttestPayload; this keeps the
+          //        promise if anything else in there ever throws
           if ( !bVNetMount && m_pP2PeerMsgSend )
-            AttestAppMsgOutbound ( m_pP2PeerMsgSend );
+          {
+            try
+            {
+              AttestAppMsgOutbound ( m_pP2PeerMsgSend );
+            }
+            catch ( P2Pevent *pEVT )
+            {
+              if ( pEVT ) pEVT -> Cancel ( );
+            }
+            catch ( ... )
+            {
+            }
+          }
 
           // Frame size (F-P0-15)
           // NOTES: Checked by the transport, inside SendP2PeerMsg below, after
@@ -3354,10 +3390,10 @@ P2PeerCon::VNetMountOut ( P2PeerMsg *pMsg )
           eResult = pHub -> OpenFrom ( strSrcHeld, strScopeHeld,
                                        (const unsigned char *)pMsg->Data ( ), cbIn,
                                        &vPlain[0], cbRoom, &cbPlain );
-        if ( eResult == p2pseal::SealOk )
+        if ( eResult == p2pseal::SealOk &&
+             pMsg->RestoreOpened ( &vPlain[0], cbPlain ) )
         {
-          pMsg->SetData ( pMsg->c_name ( ), &vPlain[0], (P2Psize_t)cbPlain );
-          pMsg->ClearSealed ( );
+          SecureZeroMemory ( &vPlain[0], vPlain.size ( ) );
         }
         else
           pszWhy = _T("its body is sealed and this hub cannot open it - the "
@@ -3776,14 +3812,35 @@ P2PeerCon::SealAppMsgOutbound ( P2PeerMsg *pMsg )
     }
 
     // Nothing to hide
-    if ( pMsg->DataSize ( ) == 0 )
+    // NOTES: Neither raw bytes NOR a P3P body.  Until 2026-12-13 this asked
+    //        only DataSize(), which is 0 for a message with an ID and a P3P
+    //        body - so such a message was sent UNSEALED on a relayed route
+    //        with RequireSeal on, and nothing said so (TargetcoreMFC
+    //        UiBinding.md 4.8)
+    if ( !pMsg->HasBody ( ) )
       return true;
 
     // Seal
     CString    strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
     P2PaddrSTR strSrc     = (P2PaddrSTR)strSrcHeld;
 
-    const size_t cbPlain = pMsg->DataSize ( );
+    // The plaintext: the raw payload where it lies, or a P3P body packed
+    // into bytes (P2PeerMsg::PackP3PBody).  A body that will not pack is not
+    // sent: the refusal below, for the same reason as a seal that fails
+    const bool bP3P = pMsg->HasP3PBody ( );
+    std::vector<unsigned char> vPacked;
+    if ( bP3P && !pMsg->PackP3PBody ( vPacked ) )
+    {
+      EVERR->Module (__FUNCTION__)->AFPcon(this)
+           ->Message(_T("Will not send [%s] scoped to [%s] unsealed: its P3P body "
+                        "could not be packed for sealing")
+                    , pMsg->c_name ( ) ? pMsg->c_name ( ) : L"?", strScope )
+           ->Advice_T ("Message dropped; the link stays up")
+           ->Display()->SetLast();
+      return false;
+    }
+    const void  *pvPlain = bP3P ? (const void *)&vPacked[0] : (const void *)pMsg->Data ( );
+    const size_t cbPlain = bP3P ? vPacked.size ( )          : pMsg->DataSize ( );
     //  Sized for the maximum reader count rather than the configured one: the
     //  policy resolves the readers under its own lock and this side must not
     //  race it for the number - and for the MODE, for the same reason: v3 is
@@ -3799,8 +3856,23 @@ P2PeerCon::SealAppMsgOutbound ( P2PeerMsg *pMsg )
       //  TO THE SCOPE, and OpenAppMsgInbound opens from the same accessor -
       //  the two are a matched pair and the address is part of the transcript,
       //  so reading it two different ways fails as if the key were wrong
-      pHub -> SealFor ( strSrc, strScope, pMsg->Data ( ), cbPlain,
+      pHub -> SealFor ( strSrc, strScope, pvPlain, cbPlain,
                         &vSealed[0], cbRoom, &cbSealed );
+    if ( bP3P )
+      SecureZeroMemory ( &vPacked[0], vPacked.size ( ) );
+
+    if ( eResult == p2pseal::SealOk && cbSealed && bP3P )
+    {
+      //  A P3P body: its attributes and children go, and the Msg node keeps
+      //  only the sealed block.  The blocks they occupied stay in the heap
+      //  unzeroed, so the send path's compact copy (CompactSealed) is what
+      //  keeps them off the wire - and it refuses to send a sealed P3P body
+      //  at all if that copy fails
+      pMsg->StripP3PBody ( );
+      pMsg->SetData ( pMsg->c_name ( ), &vSealed[0], (P2Psize_t)cbSealed );
+      pMsg->SetSealed ( cbPlain, true );
+      return true;
+    }
 
     if ( eResult == p2pseal::SealOk && cbSealed )
     {
@@ -4003,8 +4075,19 @@ P2PeerCon::OpenAppMsgInbound ( P2PeerMsg *pMsg )
     //        payload
     if ( eResult == p2pseal::SealOk )
     {
-      pMsg->SetData ( pMsg->c_name ( ), &vPlain[0], (P2Psize_t)cbPlain );
-      pMsg->ClearSealed ( );
+      //  Raw bytes back where they were, or a P3P body rebuilt (P2PeerMsg::
+      //  RestoreOpened).  A body that opened but will not rebuild came from a
+      //  key holder and is refused like any body that does not open
+      const bool bRestored = pMsg->RestoreOpened ( &vPlain[0], cbPlain );
+      SecureZeroMemory ( &vPlain[0], vPlain.size ( ) );
+      if ( bRestored )
+        return;
+      delete pMsg;
+      EVERR->Module (__FUNCTION__)->AFPcon(this)
+           ->Message(_T("Sealed body from [%s] opened but is not the body its "
+                        "marker declares"), strSrc )
+           ->Advice_T ("Connection dropped out")
+           ->Throw();
       return;
     }
 
@@ -4195,10 +4278,18 @@ P2PeerCon::GateRelayInbound ( P2PeerMsg *pMsg )
     wchar_t             wszAttester[p2pauth::kRelayAttesterMax + 1];
     wszAttester[0] = 0;
 
-    if ( pvAtt && cbAtt )
+    // The payload, as AttestAppMsgOutbound signed it (P2PeerMsg::
+    // GetAttestPayload). A body that cannot be encoded leaves eResult a
+    // format error, and is refused below like any unverifiable block
+    std::vector<unsigned char> vPayload;
+    const void *pvPayload = 0;
+    size_t      cbPayload = 0;
+    const bool  bPayload  = pMsg -> GetAttestPayload ( vPayload, pvPayload, cbPayload );
+
+    if ( pvAtt && cbAtt && bPayload )
       eResult = pHub -> VerifyRelay ( (P2PaddrSTR)strSrc, (P2PaddrSTR)strDst
                                     , (P2PaddrSTR)strName
-                                    , pMsg->Data ( ), pMsg->DataSize ( )
+                                    , pvPayload, cbPayload
                                     , (const unsigned char *)pvAtt, cbAtt
                                     , wszAttester
                                     , sizeof(wszAttester)/sizeof(wszAttester[0])
@@ -4381,14 +4472,28 @@ P2PeerCon::AttestAppMsgOutbound ( P2PeerMsg *pMsg )
         return;
     }
 
+    // The payload the signature covers
+    // NOTES: NOT Data()/DataSize() directly: those exist only for a raw
+    //        payload, and threw for a message with a P3P body. Refer
+    //        P2PeerMsg::GetAttestPayload, which gives a raw payload exactly
+    //        as before and a P3P body its canonical encoding. GateRelayInbound
+    //        asks the same function, so the two ends agree
+    //      : A body it cannot encode is not signed, and is reported below
+    //        with the other failures to sign
+    std::vector<unsigned char> vPayload;
+    const void *pvPayload = 0;
+    size_t      cbPayload = 0;
+    const bool  bPayload  = pMsg -> GetAttestPayload ( vPayload, pvPayload, cbPayload );
+
     unsigned char aBlock[p2pauth::kRelayMaxLen];
     size_t        cbBlock = 0;
-    p2pauth::AuthResult eResult =
-      pHub -> AttestRelay ( (P2PaddrSTR)strHub
-                          , (P2PaddrSTR)strSrc, (P2PaddrSTR)strDst
-                          , (P2PaddrSTR)strName
-                          , pMsg->Data ( ), pMsg->DataSize ( )
-                          , aBlock, sizeof(aBlock), &cbBlock );
+    p2pauth::AuthResult eResult = p2pauth::AuthErrFormat;
+    if ( bPayload )
+      eResult = pHub -> AttestRelay ( (P2PaddrSTR)strHub
+                                    , (P2PaddrSTR)strSrc, (P2PaddrSTR)strDst
+                                    , (P2PaddrSTR)strName
+                                    , pvPayload, cbPayload
+                                    , aBlock, sizeof(aBlock), &cbBlock );
 
     if ( eResult == p2pauth::AuthOk && cbBlock )
     {
@@ -6471,7 +6576,9 @@ P2PeerCon::WaivedBodyLeavesProcess ( P2PeerMsg *pMsg )
     if ( m_oThatP2Paddr == strScopeNow )
       return false;
     CString strScope = strScopeNow;
-    if ( pMsg->IsSealed ( ) || pMsg->IsFannedOut ( ) || pMsg->DataSize ( ) == 0 )
+    // NOTES: HasBody, not DataSize: a P3P body has no raw payload but is
+    //        still a body to protect (UiBinding.md 4.8, 2026-12-13)
+    if ( pMsg->IsSealed ( ) || pMsg->IsFannedOut ( ) || !pMsg->HasBody ( ) )
       return false;
     CString strSrc   = HeldAddr ( pMsg->GetSource ( ) );
 
