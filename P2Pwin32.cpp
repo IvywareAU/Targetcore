@@ -4698,7 +4698,7 @@ TranslateP2Pmsg ( P2Pmsg *pP2Pmsg )
 
 //
 //  Reports a P2PeerMsg that could not be posted to its window's thread
-//  NOTES: UiBinding step 4 (TargetcoreMFC/UiBinding.md, 4.1).  The window
+//  NOTES: The window
 //         swap used to ignore PostMessage's result and drop its pointer to
 //         the message either way, so a destroyed window or a full message
 //         queue (10,000 posts) lost the message with no report and leaked

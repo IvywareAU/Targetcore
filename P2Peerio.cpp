@@ -946,9 +946,9 @@ STAGE4:
       //        message - which frees the image exactly once.  Until 2026-12-13
       //        the constructor threw on it after adopting the image, the base
       //        destructor freed the image, and the OVERLAPPEDcon freed it
-      //        again: a double free any peer could cause with one byte
-      //        (TargetcoreMFC/UiBinding.md 4.8).  The connection drops, as for
-      //        every other frame that fails its checks
+      //        again: a double free any peer could cause with one byte.
+      //        The connection drops, as for every other frame that fails its
+      //        checks
       if ( !pMsg->IsPrefixValid ( ) )
       {
         delete pMsg;

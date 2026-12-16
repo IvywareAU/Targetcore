@@ -122,7 +122,7 @@ P2PeerMsg::P2PeerMsg ( const VBListIOmage& oIOmage )
 //         the buffer yours" (P3PmsgBSTR's contract), freed it again.  A frame
 //         from any peer with that one byte wrong was a double free in the
 //         receiver (P2Peerio::RecvP2PeerMsg; reproduced 2026-12-13 on Linux
-//         Release, TargetcoreMFC/UiBinding.md 4.8).  These constructors now
+//         Release).  These constructors now
 //         never throw after adoption; a caller that took the image from
 //         outside asks IsPrefixValid() and deletes the message to refuse it,
 //         which frees the image once.
@@ -1981,7 +1981,7 @@ P2PeerMsg::GetAttestPayload ( std::vector<unsigned char>& vCanon
 //  NOTES: Refer the header ("A sealed P3P BODY").  Before 2026-12-13 the seal
 //         looked only at the raw payload, and a message with an ID and a P3P
 //         body has none, so it went UNSEALED on a relayed route even with
-//         RequireSeal on (TargetcoreMFC/UiBinding.md 4.8).
+//         RequireSeal on.
 
 namespace
 {
@@ -2130,8 +2130,7 @@ P2PeerMsg::RestoreOpened ( const unsigned char *pPlain, size_t cbPlain )
       //        only from the validating walk, which detaches the image first,
       //        so on any throw here the image is still ours to free.
       //      : P2Peerio::RecvP2PeerMsg relies on the same "ours on throw"
-      //        rule with a P2PeerMsg, for frames from any peer - recorded in
-      //        UiBinding.md 4.8 as a separate kernel finding, not changed here
+      //        rule with a P2PeerMsg, for frames from any peer
       std::unique_ptr<P3PmsgBSTR> spCarrier;
       try
       {

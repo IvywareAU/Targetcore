@@ -58,6 +58,27 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  3.17.0.0, a MINOR on 3.16.1; released with Msgcore 4.1.1, which it needs.
+//  The flat C API and every exported class layout are unchanged. MINOR because
+//  P2PeerMsg gains eight exported methods (GetAttestPayload, IsSealedP3P,
+//  HasP3PBody, HasBody, PackP3PBody, StripP3PBody, RestoreOpened,
+//  IsPrefixValid), SetSealed gains a defaulted parameter (its mangled name
+//  changes, so a C++ caller must rebuild), and a sealed P3P body is new on the
+//  wire.
+//
+//  BOTH ENDS MUST UPGRADE BEFORE A P3P BODY IS SEALED END TO END. The seal
+//  marker's fifth byte, 'P', says the plaintext is a packed body; a destination
+//  older than this release opens it and hands the application the packed image
+//  as raw bytes. Every message that already worked is unchanged on the wire.
+//
+//  FIXED: a double free on receive (the image constructors threw after their
+//  base had adopted the image); a P3P body that dropped the link when it was
+//  attested, and that was relayed unsealed with RequireSeal on; a message
+//  leaked when a swap to the UI thread could not be posted. Details, and the
+//  test for each, are in RELEASE_NOTES.md.
+//
+//  BELOW IS THE 3.16.1 RATIONALE.
+//
 //  3.16.1.0, a PATCH on 3.16.0; runs on Msgcore 4.1.0, as 3.16.0 does. No
 //  API, layout or wire change.
 //
@@ -1019,24 +1040,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  3
-#define TARGETCORE_VERSION_MINOR  16
-#define TARGETCORE_VERSION_PATCH  1
+#define TARGETCORE_VERSION_MINOR  17
+#define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,16,1,0
+#define TARGETCORE_VERSION_COMMAS 3,17,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.16.1.0"
+#define TARGETCORE_VERSION_STRING "3.17.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x03100100 is 3.16.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x03110000 is 3.17.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x03100100
+#define TARGETCORE_VERSION_HEX    0x03110000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1052,7 +1073,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.16.1.0"
+#define TARGETCORE_VERSION_STRINGW L"3.17.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

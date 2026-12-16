@@ -979,7 +979,7 @@ ASSERT(m_eP2PeerConMode!=P2PeerCon_SERVICE);
           //        connection failure - one message dropping the LINK. That
           //        happened, for every message with an ID and a P3P body,
           //        until 2026-12-13: the signature read Data(), which throws
-          //        for such a body (TargetcoreMFC UiBinding.md 4.8). The
+          //        for such a body. The
           //        payload is now P2PeerMsg::GetAttestPayload; this keeps the
           //        promise if anything else in there ever throws
           if ( !bVNetMount && m_pP2PeerMsgSend )
@@ -3815,8 +3815,7 @@ P2PeerCon::SealAppMsgOutbound ( P2PeerMsg *pMsg )
     // NOTES: Neither raw bytes NOR a P3P body.  Until 2026-12-13 this asked
     //        only DataSize(), which is 0 for a message with an ID and a P3P
     //        body - so such a message was sent UNSEALED on a relayed route
-    //        with RequireSeal on, and nothing said so (TargetcoreMFC
-    //        UiBinding.md 4.8)
+    //        with RequireSeal on, and nothing said so
     if ( !pMsg->HasBody ( ) )
       return true;
 
@@ -6577,7 +6576,7 @@ P2PeerCon::WaivedBodyLeavesProcess ( P2PeerMsg *pMsg )
       return false;
     CString strScope = strScopeNow;
     // NOTES: HasBody, not DataSize: a P3P body has no raw payload but is
-    //        still a body to protect (UiBinding.md 4.8, 2026-12-13)
+    //        still a body to protect (2026-12-13)
     if ( pMsg->IsSealed ( ) || pMsg->IsFannedOut ( ) || !pMsg->HasBody ( ) )
       return false;
     CString strSrc   = HeldAddr ( pMsg->GetSource ( ) );

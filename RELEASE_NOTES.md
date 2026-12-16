@@ -3,10 +3,13 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
-## Unreleased (after 3.16.1; no version number assigned yet)
+## 3.17.0
 
-Fixes found while building TargetcoreMFC's UiBinding (`TargetcoreMFC/UiBinding.md` 4.1 and
-4.8). No exported class layout changes. New exported methods: `P2PeerMsg::GetAttestPayload`,
+A minor release, made together with Msgcore 4.1.1, which it needs. **Upgrade: it fixes a double free
+that any connected peer could cause.** **Upgrade both ends before relying on sealed P3P bodies:** an
+older destination would hand the packed body to the application as raw bytes.
+
+No exported class layout changes. New exported methods: `P2PeerMsg::GetAttestPayload`,
 `IsSealedP3P`, `HasP3PBody`, `HasBody`, `PackP3PBody`, `StripP3PBody`, `RestoreOpened` and
 `IsPrefixValid`;
 `SetSealed` gains a defaulted `bP3PBody` parameter. The wire format of every message that already
@@ -48,7 +51,7 @@ worked is unchanged.
 - **Fixed, with Msgcore: a crash in the acceptance walk.** Some corrupted frames passed the heap
   walk and crashed `AssertValid` in Release. Msgcore's `P3PmsgCurs::Goto` now checks each block of
   an image heap before reading it. Test: two Release-only `unit_suite` cases flip every byte of a
-  frame and of a sealed body. Details in `TargetcoreMFC/UiBinding.md` 4.8.
+  frame and of a sealed body.
 - **A swap to the UI thread that cannot be posted is reported, not lost.** `SwapContextP2Pmsg` now
   hands the message to the window only when `PostMessage` succeeds. When it fails, the message is
   released, and its source gets `P2Pevent_UNDELIVERABLE` naming the `PostMessage` error. An
