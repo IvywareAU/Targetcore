@@ -3,6 +3,19 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 3.18.0 (not released yet)
+
+A minor release; it needs Msgcore 4.2.0. The flat C API gains two functions and nothing on it is
+removed or changed. The message image is unchanged.
+
+- **New: a message's body through the C API.** `p2peermsg_body` returns the tree a message carries
+  under its Msg node, such as a `Ui.Set`, as a Msgcore field handle to build and read with
+  `Msgcore_c.h`. Before, the C API could reach only a message's raw bytes, so no language but C++
+  could send or read a message with a body.
+- **New: a receive sink that is handed the message.** `p2peerhub_set_msg_sink` passes the message
+  itself, lent for the call, so its body can be read. `p2peermsg_destroy` and the post functions
+  refuse a lent message.
+
 ## 3.17.0
 
 A minor release, made together with Msgcore 4.1.1, which it needs. **Upgrade: it fixes a double free

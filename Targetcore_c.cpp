@@ -26,6 +26,10 @@
 #include "P2PeerConWsa.h"
 #include "P2PeerHub.h"
 #include "P2Pwin32.h"        // StartupP2Pmsg / CleanupP2Pmsg (P2Pmsg environment)
+#include "Msgcore_c_cxx.h"    // msgcore_field_from_object, for p2peermsg_body
+#if !MSGCORE_VERSION_AT_LEAST(4,2,0)
+#error p2peermsg_body needs Msgcore 4.2.0 or later (msgcore_field_from_object)
+#endif
 
 #include <atomic>
 #include <map>
@@ -70,7 +74,10 @@ enum P2PhandleKind_e
     P2PhandleKind_Addr = 1,
     P2PhandleKind_Msg,
     P2PhandleKind_Wsa,
-    P2PhandleKind_Hub
+    P2PhandleKind_Hub,
+    // A message the pump owns, lent to a message sink for one call: readable
+    // through msg(), but destroy and post take P2PhandleKind_Msg only
+    P2PhandleKind_MsgLent
 };
 
 static std::map<const void*, P2PhandleKind_e> s_mapP2Phandle;
@@ -120,7 +127,10 @@ static bool P2PhandleForget(const void* pvHandle, P2PhandleKind_e eKind)
 // halfway down a block of similar-looking functions.
 // ─────────────────────────────────────────────────────────────────────────────
 static inline P2Paddr*      addr(P2PAddrHandle      h) { return P2PhandleIs(h, P2PhandleKind_Addr) ? static_cast<P2Paddr*>(h)      : nullptr; }
-static inline P2PeerMsg*    msg (P2PeerMsgHandle     h) { return P2PhandleIs(h, P2PhandleKind_Msg)  ? static_cast<P2PeerMsg*>(h)    : nullptr; }
+static inline P2PeerMsg*    msg (P2PeerMsgHandle     h) { return P2PhandleIs(h, P2PhandleKind_Msg) || P2PhandleIs(h, P2PhandleKind_MsgLent)
+                                                                     ? static_cast<P2PeerMsg*>(h)    : nullptr; }
+// Only a message the C caller owns: the post functions take it over
+static inline P2PeerMsg*    owned_msg(P2PeerMsgHandle h) { return P2PhandleIs(h, P2PhandleKind_Msg)  ? static_cast<P2PeerMsg*>(h)    : nullptr; }
 static inline P2PeerConWsa* wsa (P2PeerConWsaHandle  h) { return P2PhandleIs(h, P2PhandleKind_Wsa)  ? static_cast<P2PeerConWsa*>(h) : nullptr; }
 static inline P2PeerHub*    hub (P2PeerHubHandle     h) { return P2PhandleIs(h, P2PhandleKind_Hub)  ? static_cast<P2PeerHub*>(h)    : nullptr; }
 
@@ -171,6 +181,7 @@ class CSinkHub : public P2PeerHub
     // sink for another is not, and the header says so.
     void SetSink  (P2PeerHubSinkFn   fn, void* ctx) { m_ctxW = ctx; m_fnW.store(fn, std::memory_order_release); }
     void SetSinkU8(P2PeerHubSinkFnU8 fn, void* ctx) { m_ctxU = ctx; m_fnU.store(fn, std::memory_order_release); }
+    void SetMsgSink(P2PeerHubMsgSinkFn fn, void* ctx) { m_ctxM = ctx; m_fnM.store(fn, std::memory_order_release); }
 
     virtual msgRESULT On_P2PeerMsg(P2PaddrSTR strP2Paddr, UINT nCode, P2Pmsg_t nMsg,
                                     P2PeerMsg* pMsg, void* pvExtra,
@@ -185,12 +196,26 @@ class CSinkHub : public P2PeerHub
     // Returns true when a sink consumed the message.
     bool Deliver(P2PeerMsg* pMsg)
     {
-        P2PeerHubSinkFn   fnW = m_fnW.load(std::memory_order_acquire);
-        P2PeerHubSinkFnU8 fnU = m_fnU.load(std::memory_order_acquire);
-        if (!fnW && !fnU)
+        P2PeerHubSinkFn    fnW = m_fnW.load(std::memory_order_acquire);
+        P2PeerHubSinkFnU8  fnU = m_fnU.load(std::memory_order_acquire);
+        P2PeerHubMsgSinkFn fnM = m_fnM.load(std::memory_order_acquire);
+        if (!fnW && !fnU && !fnM)
             return false;
 
-        int consumed = 0;
+        // The message sink first, with the message lent for the call: it is
+        // the only sink a body reaches (Data() throws for one, below)
+        int consumedM = 0;
+        if (fnM)
+        {
+            P2PhandleAdd(pMsg, P2PhandleKind_MsgLent);
+            try         { consumedM = fnM(m_ctxM, pMsg); }
+            catch (...) { consumedM = 0; }
+            P2PhandleForget(pMsg, P2PhandleKind_MsgLent);
+            if (!fnW && !fnU)
+                return consumedM != 0;
+        }
+
+        int consumed = consumedM;
         try
         {
             // Heap discipline (P2PeerFs spike 14.2b; PeerFsMirror.h "Heap
@@ -239,8 +264,9 @@ class CSinkHub : public P2PeerHub
         {
             // The accessors signal failure by throwing P2Pevent. A throw must
             // never cross back into the pump from here; treat it as "not
-            // consumed" and let the compiled map have the message.
-            return false;
+            // consumed" and let the compiled map have the message - unless the
+            // message sink took it.
+            return consumedM != 0;
         }
         return consumed != 0;
     }
@@ -249,6 +275,8 @@ class CSinkHub : public P2PeerHub
     void*                          m_ctxW{nullptr};
     std::atomic<P2PeerHubSinkFnU8> m_fnU{nullptr};
     void*                          m_ctxU{nullptr};
+    std::atomic<P2PeerHubMsgSinkFn> m_fnM{nullptr};
+    void*                           m_ctxM{nullptr};
 };
 
 // dynamic_cast, not static_cast: it yields null for a handle this API did not
@@ -421,10 +449,19 @@ P2PeerMsgHandle p2peermsg_create_msgid(const wchar_t* msgID)
 
 void p2peermsg_destroy(P2PeerMsgHandle h)
 {
+    // NOTES: A lent message passes msg() and fails the forget: refused
     P2PeerMsg* p = msg(h);
     if (!p || !P2PhandleForget(h, P2PhandleKind_Msg)) return;
     try         { delete p; }        // see p2paddr_destroy on the catch
     catch (...) { }
+}
+
+MsgFieldHandle p2peermsg_body(P2PeerMsgHandle h)
+{
+    P2PeerMsg* p = msg(h);
+    if (!p) return nullptr;
+    try         { return msgcore_field_from_object(p->r_datn().r_Object()); }
+    catch (...) { return nullptr; }
 }
 
 // The three wide getters below COPY before returning, and must keep doing so.
@@ -728,7 +765,7 @@ P2PeerMsgHandle p2peerconwsa_post_msg(P2PeerConWsaHandle h, P2PeerMsgHandle m)
 {
     // Return contract (unchanged): null means posted, non-null means NOT posted.
     P2PeerConWsa* p    = wsa(h);
-    P2PeerMsg*    pMsg = msg(m);
+    P2PeerMsg*    pMsg = owned_msg(m);
     if (!p || !pMsg) return m;   // nothing was consumed; the caller still owns m
 
     // Ownership leaves the C caller HERE, not on success: the queue append takes
@@ -1147,7 +1184,7 @@ P2PeerMsgHandle p2peerhub_post_msg(P2PeerHubHandle h, P2PeerMsgHandle m)
 {
     // Return contract (unchanged): null means posted, non-null means NOT posted.
     P2PeerHub* p    = hub(h);
-    P2PeerMsg* pMsg = msg(m);
+    P2PeerMsg* pMsg = owned_msg(m);
     if (!p || !pMsg) return m;   // nothing was consumed; the caller still owns m
 
     // PostP2Pmsg wraps the message in an owning P2PeerMsgSP before its first
@@ -1193,5 +1230,13 @@ int p2peerhub_set_sink_u8(P2PeerHubHandle h, P2PeerHubSinkFnU8 fn, void* ctx)
     CSinkHub* p = sink_hub(h);
     if (!p) return 0;
     try         { p->SetSinkU8(fn, ctx); return 1; }
+    catch (...) { return 0; }
+}
+
+int p2peerhub_set_msg_sink(P2PeerHubHandle h, P2PeerHubMsgSinkFn fn, void* ctx)
+{
+    CSinkHub* p = sink_hub(h);
+    if (!p) return 0;
+    try         { p->SetMsgSink(fn, ctx); return 1; }
     catch (...) { return 0; }
 }

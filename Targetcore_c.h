@@ -161,6 +161,28 @@ P2PC_API P2PeerMsgHandle  p2peermsg_response_factory    (P2PeerMsgHandle h,
 P2PC_API P2PeerMsgHandle  p2peermsg_redirect_factory    (P2PeerMsgHandle h,
                                                           const wchar_t* dstAddr);
 
+// ── A message's body (3.18.0) ─────────────────────────────────────────────────
+// A message made with an ID and no payload (p2peermsg_create_msgid) carries its
+// content as a tree: attributes and children under the message's Msg node. A
+// Ui.Set is one (MsgcoreUiLayouts). p2peermsg_data cannot reach it, so a
+// language without C++ could neither send nor read one. p2peermsg_body returns
+// that node as a LIVE Msgcore field handle: build and read it with the
+// msgcore_* functions of Msgcore_c.h (msgcore_attr_from_field,
+// msgcore_field_append_*, msgcore_field_child_at, ...).
+//
+// LIFETIME: the handle aliases the message's own heap. Destroy it
+// (msgcore_field_destroy) BEFORE the message is posted or destroyed, and, in a
+// message sink, before the sink returns. Msgcore's rule 2 applies as well: a
+// write that grows the heap invalidates it, so take a new one after each write.
+// NULL for a bad handle. Needs Msgcore 4.2.0 or later.
+//
+// MsgFieldHandle is Msgcore_c.h's type, declared here as well so that this
+// header still stands alone. A C compiler needs C11 to see both declarations.
+#ifndef MSGCORE_C_API
+typedef void* MsgFieldHandle;
+#endif
+P2PC_API MsgFieldHandle   p2peermsg_body                (P2PeerMsgHandle h);
+
 // ── P2PeerConWsa ──────────────────────────────────────────────────────────────
 // Client connection: active outbound TCP connect
 P2PC_API P2PeerConWsaHandle p2peerconwsa_client_factory   (const wchar_t* strThatAddr,
@@ -569,6 +591,22 @@ typedef int (*P2PeerHubSinkFn)   (void*          ctx,
                                    int64_t        dataSize);
 
 P2PC_API int  p2peerhub_set_sink (P2PeerHubHandle h, P2PeerHubSinkFn fn, void* ctx);
+
+// The message itself, for a message whose content is a body (p2peermsg_body),
+// which the sink above cannot pass: its data is NULL for one. Since 3.18.0.
+//
+// msg is LENT for the duration of the call. Read it with any p2peermsg_* getter
+// and p2peermsg_body, or answer it with p2peermsg_response_factory. It is the
+// pump's: p2peermsg_destroy and both post functions refuse it, and it is not a
+// handle after the call returns. Destroy every body handle taken from it before
+// returning.
+//
+// THREAD, RETURN and REGISTRATION are as for p2peerhub_set_sink. With more than
+// one sink set, this one runs first; the message is consumed if any returns
+// non-zero.
+typedef int (*P2PeerHubMsgSinkFn)(void* ctx, P2PeerMsgHandle msg);
+
+P2PC_API int  p2peerhub_set_msg_sink (P2PeerHubHandle h, P2PeerHubMsgSinkFn fn, void* ctx);
 
 // ── UTF-8 (_u8) parallel entry points ─────────────────────────────────────────
 // The recommended cross-platform FFI surface. The
