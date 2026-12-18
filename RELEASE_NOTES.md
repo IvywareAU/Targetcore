@@ -3,7 +3,7 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
-## 3.18.0 (not released yet)
+## 3.18.0
 
 A minor release; it needs Msgcore 4.2.0. The flat C API gains two functions and nothing on it is
 removed or changed. The message image is unchanged.
