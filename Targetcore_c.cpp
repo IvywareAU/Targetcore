@@ -26,10 +26,13 @@
 #include "P2PeerConWsa.h"
 #include "P2PeerHub.h"
 #include "P2Pwin32.h"        // StartupP2Pmsg / CleanupP2Pmsg (P2Pmsg environment)
-#include "Msgcore_c_cxx.h"    // msgcore_field_from_object, for p2peermsg_body
+// The version first: Msgcore before 4.2.0 has no Msgcore_c_cxx.h, and a
+// missing file says nothing about which Msgcore is needed
+#include "Msgcore_version.h"
 #if !MSGCORE_VERSION_AT_LEAST(4,2,0)
 #error p2peermsg_body needs Msgcore 4.2.0 or later (msgcore_field_from_object)
 #endif
+#include "Msgcore_c_cxx.h"    // msgcore_field_from_object, for p2peermsg_body
 
 #include <atomic>
 #include <map>
