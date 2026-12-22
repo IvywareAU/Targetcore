@@ -1,0 +1,7 @@
+<time>[        Main]L EVERR: Reference::Имя
+                        Привет, мир: -42,  2.50
+                        A€?ёЁz
+                        HRESULT: [-2147024891]
+                               Advice: Значение     tab
+<time>[        Main]L EVWRN: no module
+<time>[        Main]B ===============================================================================
