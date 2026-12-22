@@ -69,7 +69,7 @@ Invoke-Check 'exports' 'python' (@("$repo\.github\ci\check_abi_exports.py") + $a
 
 $measured = @(& "$bin\class_sizes.exe")
 if ($LASTEXITCODE) { throw "class_sizes.exe failed (exit $LASTEXITCODE)" }
-Set-Content "$results\$sizes" $measured -Encoding utf8NoBOM
+Save-ClassSizes "$results\$sizes" $measured
 Test-ClassList $repo 'Targetcore_EXT|Targetcore_API' @($measured | ForEach-Object { ($_ -split ' ')[0] })
 if (-not $Record) { Compare-ClassSizes $measured "$reference\$sizes" }
 
@@ -80,4 +80,4 @@ if ($Record) {
     Copy-Item "$results\*" $reference -Force
     Write-Host "Recorded in $reference. Read the difference before committing it."
 }
-exit (Complete-Baseline $results)
+exit (Complete-Baseline $results $reference)
