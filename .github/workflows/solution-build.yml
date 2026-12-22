@@ -53,16 +53,17 @@
 # WHAT A GREEN RUN PROVES
 #   * MscsSolution + Msgcore + Targetcore + MscsUnitTests configure,
 #     build and link together under CMake, on Windows/MSVC and Linux/GCC.
-#   * The full CTest suite passes on both.
+#   * The full CTest suite passes on both: on Windows in Debug and Release, x64 and
+#     Win32; on Linux in Debug.
 #   * On Windows: that ctest works with NOTHING on PATH. See the ctest step --
 #     that is a deliberate regression guard, not an oversight.
 #
 # WHAT A GREEN RUN DOES NOT PROVE
-#   * Nothing about Targetcore(2026).sln / .vcxproj, which Readme.md calls the
-#     AUTHORITATIVE Windows build. This workflow never invokes MSBuild. A defect
-#     that exists only in the vcxproj -- a source file missing from one of its
-#     four configurations -- is invisible here, which is why the `invariants`
-#     job in repo-invariants.yml diffs the two source lists on every push.
+#   * Little about Targetcore(2026).vcxproj, which Readme.md calls the
+#     AUTHORITATIVE Windows build. The windows-vcxproj job builds its four DLL
+#     configurations and compares exports, class sizes and log files with 3.18.0,
+#     but the tests run against the CMake build. The .sln is never built, and the
+#     `invariants` job in repo-invariants.yml still diffs the two source lists.
 #   * Nothing about the static (DebugLib/ReleaseLib) shape or the
 #     all-static/all-dynamic rule in LINKAGE.md. Only SHARED is built.
 #   * Nothing about security posture. The gate tests are regression guards for
@@ -110,6 +111,28 @@ on:
           property they encode is not yet enforced (no WILL_FAIL, on purpose).
         required: false
         default: ""
+        type: string
+      benchmark:
+        description: >-
+          Also run the speed comparison (bench/mfcstd), old refs against new, in one
+          job. The two sides given the same refs measure the runner's own noise.
+        required: false
+        default: false
+        type: boolean
+      bench_runs:
+        description: Benchmark runs per side.
+        required: false
+        default: "10"
+        type: string
+      bench_old:
+        description: Old side, "<Msgcore ref> <Targetcore ref>". A tag, a SHA or origin/<branch>.
+        required: false
+        default: "v4.2.1 v3.18.0"
+        type: string
+      bench_new:
+        description: New side, in the same form.
+        required: false
+        default: "v4.2.1 v3.18.0"
         type: string
 
 permissions:
@@ -167,11 +190,23 @@ jobs:
   windows:
     needs: already-green
     if: needs.already-green.outputs.skip != 'true'
-    name: Windows / MSVC
+    name: Windows / MSVC (${{ matrix.configuration }}|${{ matrix.platform }})
     # Pinned for the same reason as the cmake-parse job in repo-invariants.yml:
     # the windows-msvc preset names the "Visual Studio 18 2026" generator, and
     # the windows-latest label no longer resolves to an image that has it.
     runs-on: windows-2025-vs2026
+    # All four since phase 1 of the MFC removal, whose gates ask for every test in
+    # Debug and Release on both platforms. It was Debug|x64 alone before.
+    # Win32 takes the CNG backend, as Targetcore(2026).vcxproj does, so it needs no
+    # OpenSSL.
+    strategy:
+      fail-fast: false        # which of the four is red is the information
+      matrix:
+        include:
+          - { platform: x64,   configuration: Debug,   preset: windows-msvc,     options: "" }
+          - { platform: x64,   configuration: Release, preset: windows-msvc,     options: "" }
+          - { platform: Win32, configuration: Debug,   preset: windows-msvc-x86, options: "-DTARGETCORE_EC_BACKEND=cng" }
+          - { platform: Win32, configuration: Release, preset: windows-msvc-x86, options: "-DTARGETCORE_EC_BACKEND=cng" }
     steps:
       # PRESENCE IS NOT REACH. This step used to test `[ -z "$TOKEN" ]` and
       # nothing else, and on 2026-08-19 it printed "ok  MSCS_SOLUTION_TOKEN
@@ -368,12 +403,13 @@ jobs:
       # own vcpkg first, the image's VCPKG_INSTALLATION_ROOT as the fallback.
       - name: Restore OpenSSL (cached on Targetcore/vcpkg.json)
         id: openssl-cache
+        if: matrix.platform == 'x64'
         uses: actions/cache@v4
         with:
           path: mscs/Targetcore/vcpkg_installed
           key: openssl-x64-windows-static-md-${{ hashFiles('mscs/Targetcore/vcpkg.json') }}
       - name: Install OpenSSL (vcpkg, x64-windows-static-md)
-        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        if: matrix.platform == 'x64' && steps.openssl-cache.outputs.cache-hit != 'true'
         working-directory: mscs/Targetcore
         shell: pwsh
         run: |
@@ -385,11 +421,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Configure
-        run: cmake --preset windows-msvc
+        run: cmake --preset ${{ matrix.preset }} ${{ matrix.options }}
         working-directory: mscs
 
       - name: Build
-        run: cmake --build --preset windows-msvc-debug
+        run: cmake --build build/${{ matrix.preset }} --config ${{ matrix.configuration }}
         working-directory: mscs
 
       # DELIBERATELY NOT `ctest --preset`, and deliberately with nothing added
@@ -412,7 +448,7 @@ jobs:
       # is written down right here.
       - name: Test (clean PATH - regression guard for the ctest loader-path fix)
         run: >
-          ctest --test-dir build/windows-msvc -C Debug
+          ctest --test-dir build/${{ matrix.preset }} -C ${{ matrix.configuration }}
           --output-on-failure --output-junit ctest-windows.xml ${{ inputs.ctest_args }}
         working-directory: mscs
 
@@ -420,8 +456,187 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ctest-windows
+          name: ctest-windows-${{ matrix.configuration }}-${{ matrix.platform }}
           path: mscs/ctest-windows.xml
+          if-no-files-found: warn
+
+
+  # ---------------------------------------------------------------------------
+  # The DLL that ships, from Targetcore(2026).vcxproj, against what 3.18.0 did:
+  # exports, class sizes and log files. The windows job above builds with CMake
+  # and runs the tests; it says nothing about the .vcxproj.
+  # The MFC and ATL report never fails on what it finds. Phase 5 adds -Enforce.
+  # Msgcore carries mfc_report.ps1 and baseline_common.ps1, so its half of a
+  # change to either has to land first.
+  # ---------------------------------------------------------------------------
+  windows-vcxproj:
+    needs: already-green
+    if: needs.already-green.outputs.skip != 'true'
+    name: Windows / vcxproj (${{ matrix.configuration }}|${{ matrix.platform }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, Win32]
+        configuration: [Debug, Release]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out Msgcore
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.MSGCORE_REPO }}
+          ref: ${{ inputs.msgcore_ref }}
+          token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
+          path: src/Msgcore
+
+      - name: Check out Targetcore (the commit under test)
+        uses: actions/checkout@v5
+        with:
+          path: src/Targetcore
+
+      - name: Restore OpenSSL (cached on Targetcore/vcpkg.json)
+        id: openssl-cache
+        if: matrix.platform == 'x64'
+        uses: actions/cache@v4
+        with:
+          path: src/Targetcore/vcpkg_installed
+          key: openssl-x64-windows-static-md-${{ hashFiles('src/Targetcore/vcpkg.json') }}
+      - name: Install OpenSSL (vcpkg, x64-windows-static-md)
+        if: matrix.platform == 'x64' && steps.openssl-cache.outputs.cache-hit != 'true'
+        working-directory: src/Targetcore
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -property installationPath
+          $vcpkg = Join-Path $vs 'VC\vcpkg\vcpkg.exe'
+          if (-not (Test-Path $vcpkg)) { $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe' }
+          Write-Host "vcpkg: $vcpkg"
+          & $vcpkg install --triplet x64-windows-static-md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # WDMSCS_LIB goes on the command line, already complete, as in
+      # tools/nuget/build.ps1: a clone has no Directory.Build.props to finish it.
+      - name: Build Msgcore and Targetcore
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -products * -property installationPath
+          $lib = "$env:GITHUB_WORKSPACE\lib"
+          New-Item -ItemType Directory -Force $lib, src\Targetcore\out\deps | Out-Null
+          foreach ($name in 'Msgcore', 'Targetcore') {
+            # The headers Targetcore opens, for the report below; see mfc_report.ps1
+            $env:_CL_ = if ($name -eq 'Targetcore') { "/sourceDependencies $env:GITHUB_WORKSPACE\src\Targetcore\out\deps" }
+            & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" "src\$name\$name(2026).vcxproj" /nologo /m:1 /nr:false /v:minimal `
+                /p:Configuration=${{ matrix.configuration }} /p:Platform=${{ matrix.platform }} "/p:WDMSCS_LIB=$lib"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: What still comes from MFC and ATL
+        run: >
+          ./src/Msgcore/tools/ci/mfc_report.ps1
+          -Name 'Targetcore ${{ matrix.configuration }}|${{ matrix.platform }}'
+          -Deps src\Targetcore\out\deps
+          -Rc src\Targetcore\Targetcore.rc
+          -Dll 'src\Targetcore\out\${{ matrix.platform }}\${{ matrix.configuration }}\Targetcore.dll'
+          -Out src\Targetcore\out\mfc-report.md
+
+      - name: Compare with the 3.18.0 baseline
+        timeout-minutes: 10
+        run: >
+          ./src/Targetcore/baseline-check/run_baseline.ps1
+          -Platform ${{ matrix.platform }} -Configuration ${{ matrix.configuration }}
+          -LibDir "$env:GITHUB_WORKSPACE\lib"
+
+      - name: Upload what was measured
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: baseline-${{ matrix.configuration }}-${{ matrix.platform }}
+          path: |
+            src/Targetcore/out/baseline/*/results
+            src/Targetcore/out/mfc-report.md
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # Speed, old against new, by hand only (workflow_dispatch with benchmark on).
+  # Hosted runners differ from one another, so both sides are built and run in
+  # this one job, interleaved, and only the comparison means anything. With the
+  # same refs on both sides it measures how far apart two identical builds land.
+  # ---------------------------------------------------------------------------
+  benchmark:
+    if: inputs.benchmark
+    name: Benchmark (${{ inputs.bench_old }} against ${{ inputs.bench_new }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out Msgcore
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.MSGCORE_REPO }}
+          token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
+          path: src/Msgcore
+          fetch-depth: 0        # both refs are checked out from this clone
+      - name: Check out MscsUnitTests
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.UNITTESTS_REPO }}
+          ref: ${{ inputs.unittests_ref }}
+          token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
+          path: src/MscsUnitTests
+      - name: Check out Targetcore
+        uses: actions/checkout@v5
+        with:
+          path: src/Targetcore
+          fetch-depth: 0
+
+      - name: Restore OpenSSL (cached on Targetcore/vcpkg.json)
+        id: openssl-cache
+        uses: actions/cache@v4
+        with:
+          path: src/Targetcore/vcpkg_installed
+          key: openssl-x64-windows-static-md-${{ hashFiles('src/Targetcore/vcpkg.json') }}
+      - name: Install OpenSSL (vcpkg, x64-windows-static-md)
+        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        working-directory: src/Targetcore
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -property installationPath
+          $vcpkg = Join-Path $vs 'VC\vcpkg\vcpkg.exe'
+          if (-not (Test-Path $vcpkg)) { $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe' }
+          Write-Host "vcpkg: $vcpkg"
+          & $vcpkg install --triplet x64-windows-static-md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Refs reach the script through the environment, never pasted into it.
+      - name: Compare the two sides
+        env:
+          BENCH_OLD: ${{ inputs.bench_old }}
+          BENCH_NEW: ${{ inputs.bench_new }}
+          BENCH_RUNS: ${{ inputs.bench_runs }}
+        run: |
+          $old = -split $env:BENCH_OLD
+          $new = -split $env:BENCH_NEW
+          if ($old.Count -ne 2 -or $new.Count -ne 2) { throw 'give each side as "<Msgcore ref> <Targetcore ref>"' }
+          $out = "$env:RUNNER_TEMP\bench\results"
+          ./src/Targetcore/bench/mfcstd/run_windows.ps1 -Mscs "$env:GITHUB_WORKSPACE\src" `
+              -Work "$env:RUNNER_TEMP\bench" -Out $out -Runs ([int]$env:BENCH_RUNS) `
+              -OldMsgcoreRef $old[0] -OldTargetcoreRef $old[1] -NewMsgcoreRef $new[0] -NewTargetcoreRef $new[1] `
+              -OpenSslRoot "$env:GITHUB_WORKSPACE\src\Targetcore\vcpkg_installed\x64-windows-static-md\"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content "$out\results.md" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark
+          path: |
+            ${{ runner.temp }}/bench/results
+            ${{ runner.temp }}/bench/*/build_*.log
+            ${{ runner.temp }}/bench/*/bench/build_*.log
           if-no-files-found: warn
 
   linux:

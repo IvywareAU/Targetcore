@@ -132,6 +132,33 @@ def exports_posix(library: Path, nm: str) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
+# The C++ exports
+#
+# Internal, and expected to change only on purpose. They are compared because
+# nothing else says WHICH names moved when a type in a signature changes.
+# baseline-check/run_baseline.ps1 is the caller; ctest does not pass these.
+# ---------------------------------------------------------------------------
+def write_cxx(path: Path, library: Path, names: set[str]) -> None:
+    head = (f"# {library.name}: the mangled C++ exports. INTERNAL, not a promise.\n"
+            "# Written by check_abi_exports.py --write-cxx. Names only, sorted.\n\n")
+    path.write_text(head + "".join(f"{n}\n" for n in sorted(names)),
+                    encoding="utf-8", newline="\n")
+
+
+def check_cxx(manifest: Path, names: set[str]) -> None:
+    if not manifest.is_file():
+        fail(f"{manifest} does not exist")
+        return
+    recorded = read_manifest(manifest)
+    for name in sorted(recorded - names):
+        fail(f"C++ export removed: {name}")
+    for name in sorted(names - recorded):
+        fail(f"C++ export added: {name}")
+    if recorded == names:
+        ok(f"all {len(names)} C++ exports are as recorded")
+
+
+# ---------------------------------------------------------------------------
 # The version resource (Windows only)
 #
 # The versioning policy tells a consumer to read a DLL's FileVersion and check
@@ -176,6 +203,10 @@ def main() -> int:
     ap.add_argument("--dumpbin", type=Path, default=None,
                     help="path to dumpbin.exe (Windows)")
     ap.add_argument("--nm", default="nm", help="nm binary (POSIX)")
+    ap.add_argument("--cxx-manifest", type=Path, default=None,
+                    help="also compare the C++ exports with this list")
+    ap.add_argument("--write-cxx", type=Path, default=None,
+                    help="write the C++ exports found to this file")
     args = ap.parse_args()
 
     print(f"library:  {args.library}")
@@ -226,6 +257,11 @@ def main() -> int:
     if covered == promised:
         ok(f"all {len(promised)} covered symbols exported, and nothing else "
            f"in that namespace")
+
+    if args.write_cxx:
+        write_cxx(args.write_cxx, args.library, every - flat)
+    if args.cxx_manifest:
+        check_cxx(args.cxx_manifest, every - flat)
 
     if outside:
         # Not a failure. These are below the covered surface -- the Platform

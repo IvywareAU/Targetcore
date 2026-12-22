@@ -31,6 +31,7 @@
 # the numbers would measure the neighbour.
 #
 #   .\run_windows.ps1 [-Runs 10] [-Out <dir>] [-Affinity 0xF] [-Quick] [-SkipBuild] [-BuildOnly]
+#                     [-Mscs <the folder that holds the three repositories>]
 #
 # -BuildOnly stops after the libraries and benches are built: safe on a busy
 # machine, and it leaves the runs for an idle one (-SkipBuild then).
@@ -52,14 +53,16 @@ param(
     [string] $OldMsgcoreRef     = "master",
     [string] $NewMsgcoreRef     = "mfc-to-std",
     [string] $Affinity          = "0xF",
+    [string] $Mscs              = "C:\_Dev\_ClaudeCode\MSCS",
     [string] $OpenSslRoot       = "C:\_Dev\_ClaudeCode\MSCS\Targetcore-timerfix\vcpkg_installed\x64-windows-static-md\",
     [switch] $Quick,
     [switch] $SkipBuild,
     [switch] $BuildOnly
 )
 $ErrorActionPreference = "Stop"
-$M   = "C:\_Dev\_ClaudeCode\MSCS"
-$VS  = "C:\Program Files\Microsoft Visual Studio\18\Community"        # VS 2026 only
+$M   = $Mscs                                       # holds Msgcore, Targetcore and MscsUnitTests
+$VS  = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -products * -property installationPath
+if (-not $VS) { Write-Host "FAILED: Visual Studio 2026 not found"; exit 1 }
 $Here = $PSScriptRoot
 if (-not $Out) { $Out = Join-Path $Work ("results-" + (Get-Date -Format "yyyyMMdd-HHmm")) }
 New-Item -ItemType Directory -Force $Work, $Out, "$Out\old", "$Out\new" | Out-Null
@@ -188,4 +191,5 @@ for ($r = 1; $r -le $Runs; $r++) {
 # ---------------------------------------------------------------- compare
 Step "compare"
 python "$Here\compare.py" $Out --md "$Out\results.md" --csv "$Out\results.csv"
+if ($LASTEXITCODE) { Fail "a benchmark run reported a failure (see $Out\results.md)" }
 Write-Host "results: $Out\results.md"
