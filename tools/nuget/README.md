@@ -82,6 +82,24 @@ int main(void)
 }
 ```
 
+### The "requires sealing" warning
+
+When a hub starts, it may print this:
+
+```
+P2PeerHub(Demo.Receiver) requires sealing and holds no agreement key
+```
+
+It is a warning, not an error: the hub is running, and the example above works.
+Sealing encrypts the body of a message that travels through another hub, so that only
+the receiving hub can read it. It is on by default, and without an agreement key a
+hub cannot open a body sealed to it.
+
+- **Hubs that talk to other processes or machines:** give the hub a key with
+  `p2peerhub_set_agreement_key` before you start it.
+- **Hubs that never leave the process:** call `p2peerhub_require_seal(hub, 0)` before
+  you start the hub, and the warning goes away.
+
 ## Licence
 
 Apache License 2.0. The DLL contains OpenSSL's libcrypto, also under Apache 2.0. See
