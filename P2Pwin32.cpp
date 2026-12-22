@@ -2636,6 +2636,7 @@ Notify_P2PmsgExp_SysMAP ( )
 
 static P2PmsgHubMgr                          **s_apP2PmsgHubMgr = 0;
 static UINT                                    s_uxP2PmsgHubMgr = 0;
+static P2PumpID                                s_nStartupThreadID = 0;
 
 //
 //  Starts up the P2Pmsg environment
@@ -2721,6 +2722,7 @@ StartupP2Pmsg ( UINT nMaxHubs )
     s_uxP2PmsgHubMgr = nMaxHubs;
     for ( UINT nHub = 0; nHub < nMaxHubs+7; nHub++ )
       s_apP2PmsgHubMgr[nHub] = 0;
+    s_nStartupThreadID = GetCurrentThreadId();
 
     // Tidy up, and
     // NOTES: StartupP2PmsgSink() is a one-time process init that reports "sink environment
@@ -2730,6 +2732,17 @@ StartupP2Pmsg ( UINT nMaxHubs )
     if ( StartupP2PmsgSink() )
       return TRUE;
     return FALSE;
+}
+
+//
+//  Thread that started the P2Pmsg environment
+//  NOTES: Usually the main or user interface thread.  Written before any
+//         hub exists, so handlers read it without a lock
+//
+P2PumpID
+GetP2PmsgStartupThreadID ( )
+{
+    return s_nStartupThreadID;
 }
 
 //
