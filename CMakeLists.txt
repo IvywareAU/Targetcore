@@ -553,6 +553,31 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/TargetcoreConfig.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Targetcore)
 
 # ---------------------------------------------------------------------------
+# p2p_windowswap -- P2PeerContextSwap ( HWND, UINT ) with no MFC application
+# object, where it used to crash. swap-check/window_swap.cpp says what it covers.
+#
+# Here and not in MscsUnitTests, so that the fix and its test are one change.
+# ---------------------------------------------------------------------------
+add_executable(p2p_windowswap swap-check/window_swap.cpp)
+target_compile_features(p2p_windowswap PRIVATE cxx_std_23)
+target_include_directories(p2p_windowswap PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+target_link_libraries(p2p_windowswap PRIVATE targetcore msgcore)
+add_test(NAME p2p_windowswap COMMAND p2p_windowswap)
+set_tests_properties(p2p_windowswap PROPERTIES TIMEOUT 120)
+if(WIN32)
+    target_compile_definitions(p2p_windowswap PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
+    target_link_libraries(p2p_windowswap PRIVATE
+        ws2_32 MsWsock Propsys comsuppw$<$<CONFIG:Debug>:d>)
+    # The DLLs are in their own build directories, not beside the program
+    set_tests_properties(p2p_windowswap PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:msgcore>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
+else()
+    target_compile_options(p2p_windowswap PRIVATE -fpermissive)
+endif()
+
+# ---------------------------------------------------------------------------
 # p2p_abisurface -- the covered C ABI is what the manifest says it is.
 #
 # The versioning policy (Stage 5 step 15) makes exactly one promise about this library:
