@@ -1,0 +1,7 @@
+<time>[        Main]L EVERR: Reference::???
+                        ??????, ???: -42,  2.50
+                        A€ß??z
+                        HRESULT: [-2147024891]
+                               Advice: ????????     tab
+<time>[        Main]L EVWRN: no module
+<time>[        Main]B ===============================================================================
