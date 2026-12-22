@@ -538,7 +538,7 @@ jobs:
           -Deps src\Targetcore\out\deps
           -Rc src\Targetcore\Targetcore.rc
           -Dll 'src\Targetcore\out\${{ matrix.platform }}\${{ matrix.configuration }}\Targetcore.dll'
-          -Out src\Targetcore\out\mfc-report.md
+          -Out src\Targetcore\out\mfc-report.txt
 
       - name: Compare with the 3.18.0 baseline
         timeout-minutes: 10
@@ -554,7 +554,7 @@ jobs:
           name: baseline-${{ matrix.configuration }}-${{ matrix.platform }}
           path: |
             src/Targetcore/out/baseline/*/results
-            src/Targetcore/out/mfc-report.md
+            src/Targetcore/out/mfc-report.txt
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------
