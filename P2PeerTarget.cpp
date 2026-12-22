@@ -459,6 +459,12 @@ P2PeerTarget::P2PeerContextSwap ( P2PumpID nPumpID )
 //                     message type.  This handler will subsequently
 //                     delegate implementation to OnP2PeerTarget()
 //
+//  NOTES: The thread ID is only read when hWnd is NULL: the object then
+//         goes to the P2PmsgPump of the thread that called StartupP2Pmsg(),
+//         and the swap is reported as an error if that thread has none.
+//         It was AfxGetApp()->m_nThreadID, which crashed for any window in
+//         a program that has no CWinApp
+//
 //  Returns:    mapRESULT
 //              Context swap object (msgSWAP)
 //               
@@ -466,7 +472,7 @@ mapRESULT
 P2PeerTarget::P2PeerContextSwap ( HWND hWnd, UINT nWM_APP )
 {
     // Delegate
-    return SwapP2PmsgContext ( this, AfxGetApp()->m_nThreadID
+    return SwapP2PmsgContext ( this, GetP2PmsgStartupThreadID()
                              , (P2PeerCon *)0, (P2PeerMsg *)0
                              , hWnd, nWM_APP );
 }
