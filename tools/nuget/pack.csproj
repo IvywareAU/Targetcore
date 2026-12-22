@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <NuspecFile>Ivyware.TargetCore.nuspec</NuspecFile>
+    <NuspecBasePath>$(MSBuildProjectDirectory)</NuspecBasePath>
+    <!-- [x] is an exact pin: Targetcore.dll imports Msgcore's C++ exports, so it
+         must run with the Msgcore it was built and tested against. -->
+    <NuspecProperties>version=$(PkgVersion);msgcore=[$(MsgcoreVersion)]</NuspecProperties>
+  </PropertyGroup>
+</Project>

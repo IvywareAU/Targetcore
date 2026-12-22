@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <IvyTargetcoreConfig Condition="'$(IvyTargetcoreConfig)' == '' and '$(UseDebugLibraries)' == 'true'">Debug</IvyTargetcoreConfig>
+    <IvyTargetcoreConfig Condition="'$(IvyTargetcoreConfig)' == ''">Release</IvyTargetcoreConfig>
+    <IvyTargetcoreDir>$(MSBuildThisFileDirectory)x64\$(IvyTargetcoreConfig)\</IvyTargetcoreDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Platform)' == 'x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(IvyTargetcoreDir)Targetcore.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <Target Name="IvyTargetcoreCheckPlatform" BeforeTargets="PrepareForBuild" Condition="'$(Platform)' != 'x64'">
+    <Error Text="Ivyware.TargetCore supports x64 only; this project is building $(Platform)." />
+  </Target>
+  <Target Name="IvyTargetcoreCopy" AfterTargets="Build" Condition="'$(Platform)' == 'x64'">
+    <Copy SourceFiles="$(IvyTargetcoreDir)Targetcore.dll;$(IvyTargetcoreDir)Targetcore.pdb"
+          DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
