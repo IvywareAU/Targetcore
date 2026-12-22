@@ -24,3 +24,7 @@ TargetcoreEvt.mc  text eol=crlf
 TargetcoreEvt.h   text eol=crlf
 TargetcoreEvt.rc  text eol=crlf
 MSG00001.bin     binary
+
+# What 3.18.0 wrote (baseline-check): log files are compared byte for byte, CRLF
+# and code page 1251 included.
+baseline-check/reference/** -text
