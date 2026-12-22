@@ -413,6 +413,33 @@ model is IOCP end to end. See [Architecture(IOCP).md](<Architecture(IOCP).md>).
 > translation unit includes `stdafx.h`, and `stdafx.h` includes `..\Platform`. See
 > [The sibling dependencies](#the-sibling-dependencies) for exactly where each binding is.
 
+### Why MFC is being removed
+
+**Status: planned, not done.** On Windows, Targetcore still builds and runs against MFC. The
+first step has shipped: since 3.16.0 no MFC collection class (`CList`, `CMap`) is left.
+
+Targetcore has no windows or dialogs of its own. What it still takes from MFC is a string class
+(`CString`), a date class, one lock, the `CObject` base of `P2PeerConPlc`, the debug macros and
+the extension-DLL start-up code. That small use has a real cost:
+
+- **MFC is optional in Visual Studio.** The C++ workload does not install it by default, so
+  building Targetcore from source can stop at a missing `afx.h` on a machine that is otherwise
+  ready.
+- **Package managers build from source.** vcpkg and Conan compile a library on the user's machine
+  or on a build server. Each of those needs MFC before it can build Targetcore, and a server
+  without it cannot test the package.
+- **It is a run-time dependency.** `Targetcore.dll` does not load without `mfc140u.dll`. The Visual
+  C++ Redistributable supplies the Release copy; the Debug copy comes only with Visual Studio.
+- **It ties the C++ API to MFC.** Exported functions have `CString`, `CObject` and `CRuntimeClass`
+  in their signatures, so a C++ program must use the same MFC to link to them.
+- **There are two implementations to keep in step.** Linux has never used MFC:
+  `../Msgcore/Platform/mfcshim.h` stands in for it. One implementation on both platforms removes a
+  source of differences.
+
+Msgcore comes first, because Targetcore shares its string class, and the two change together. The
+flat C API (`Targetcore_c.h`) and every wire format will not change. C++ programs will need changes
+where they use the MFC types, and a rebuild. MFC applications can go on using Targetcore.
+
 ---
 
 ## Supported platforms
