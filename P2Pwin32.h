@@ -445,6 +445,8 @@ SwapP2PmsgContext  ( P2PeerTarget *pTarget, P2PumpID nPumpID
                    , P2PeerCon *pCon
                    , P2PeerMsg *pMsg
                    , HWND hWnd = 0, UINT nWM_APP = 0 );
+P2PumpID                               // Thread that called StartupP2Pmsg()
+GetP2PmsgStartupThreadID ( );
 mapRESULT
 RedirectP2Pmsg ( P2PeerMsg *pMsg );
 mapRESULT
