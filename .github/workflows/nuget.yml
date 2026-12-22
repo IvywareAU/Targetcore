@@ -1,0 +1,141 @@
+# Copyright © 2026 Khrustal & Mann
+#              MELBOURNE, VICTORIA, AUSTRALIA, 3000
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+# implied. See the License for the specific language governing
+# permissions and limitations under the License.
+#
+# =============================================================================
+# nuget -- build Ivyware.TargetCore from release tags and publish it to nuget.org.
+#
+# Started by hand only. It publishes with Trusted Publishing, so nuget.org needs a
+# policy for owner IvywareAU, repository Targetcore, workflow nuget.yml, and this
+# repository needs the secret NUGET_USER (the nuget.org profile name, not an email).
+#
+# Ivyware.Msgcore must already be on nuget.org at msgcore_version: the package pins
+# that exact version, and the test step installs it from there. A published version
+# can be unlisted but never deleted.
+# =============================================================================
+name: nuget
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Targetcore source tag, e.g. v3.18.0
+        required: true
+        type: string
+      version:
+        description: Package version, e.g. 3.18.0 or 3.18.0-preview.1
+        required: true
+        type: string
+      msgcore_tag:
+        description: Msgcore source tag, e.g. v4.2.1
+        required: true
+        type: string
+      msgcore_version:
+        description: Msgcore package version already on nuget.org, e.g. 4.2.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build, test and publish
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write     # Trusted Publishing
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TAG: ${{ inputs.tag }}
+      VERSION: ${{ inputs.version }}
+      MSGCORE_TAG: ${{ inputs.msgcore_tag }}
+      MSGCORE_VERSION: ${{ inputs.msgcore_version }}
+    steps:
+      - name: Check the versions against the tags
+        run: |
+          foreach ($p in @($env:TAG, $env:VERSION), @($env:MSGCORE_TAG, $env:MSGCORE_VERSION)) {
+            if ($p[1] -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "'$($p[1])' is not a package version" }
+            if ($p[0] -ne "v$(($p[1] -split '-')[0])") { throw "tag $($p[0]) does not match version $($p[1])" }
+          }
+
+      # The package scripts come from the branch the workflow was started on; the
+      # source comes from the tag. src\ holds the two siblings, as build.ps1 expects.
+      - name: Check out the package files
+        uses: actions/checkout@v5
+        with:
+          path: pack
+      - name: Check out the tagged Targetcore
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: src/Targetcore
+      - name: Check out the tagged Msgcore
+        uses: actions/checkout@v5
+        with:
+          repository: IvywareAU/Msgcore
+          ref: refs/tags/${{ inputs.msgcore_tag }}
+          token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
+          path: src/Msgcore
+
+      - name: Restore OpenSSL (cached on Targetcore/vcpkg.json)
+        uses: actions/cache@v4
+        with:
+          path: src/Targetcore/vcpkg_installed
+          key: openssl-x64-windows-static-md-${{ hashFiles('src/Targetcore/vcpkg.json') }}
+
+      - name: Build Msgcore
+        working-directory: src/Msgcore
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -version '[18.0,19.0)' -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+          foreach ($c in 'Release', 'Debug') {
+            & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" 'Msgcore(2026).vcxproj' /nologo /v:minimal /p:Configuration=$c /p:Platform=x64
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Build Targetcore
+        run: ./pack/tools/nuget/build.ps1 -Repo "$env:GITHUB_WORKSPACE\src\Targetcore"
+
+      - name: Stage and pack
+        working-directory: pack/tools/nuget
+        run: |
+          ./stage.ps1 -Repo "$env:GITHUB_WORKSPACE\src\Targetcore"
+          dotnet restore pack.csproj
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet pack pack.csproj --no-build "-p:PkgVersion=$env:VERSION" "-p:MsgcoreVersion=$env:MSGCORE_VERSION" -o "$env:GITHUB_WORKSPACE\feed"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Msgcore comes from nuget.org here, so this also proves the pinned version is there.
+      - name: Install the package in a new project and run it
+        run: |
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/ivyware.msgcore/$env:MSGCORE_VERSION/ivyware.msgcore.$env:MSGCORE_VERSION.nupkg".ToLowerInvariant() -OutFile "feed\Ivyware.Msgcore.$env:MSGCORE_VERSION.nupkg"
+          ./pack/tools/nuget/test.ps1 -Version $env:VERSION -MsgcoreVersion $env:MSGCORE_VERSION -Feed "$env:GITHUB_WORKSPACE\feed" -Work "$env:RUNNER_TEMP\smoketest"
+
+      # The key lasts one hour, so it is requested last.
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "feed\Ivyware.TargetCore.$env:VERSION.nupkg" --api-key $env:KEY --source https://api.nuget.org/v3/index.json
+          exit $LASTEXITCODE
