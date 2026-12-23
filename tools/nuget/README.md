@@ -28,9 +28,9 @@ int main(void)
 - **Ivyware.Msgcore** comes with it, at the exact version Targetcore was built
   with. Update the two together.
 - **Release builds** need the x64 Visual C++ Redistributable on the target machine,
-  because both DLLs use the shared C++ runtime and MFC (`mfc140u.dll`).
-- **Debug builds** need the debug runtime and debug MFC, so they run only where
-  Visual Studio's MFC component is installed.
+  because both DLLs use the shared C++ runtime.
+- **Debug builds** need the debug runtime, so they run only where Visual
+  Studio is installed.
 
 ## Rules
 
