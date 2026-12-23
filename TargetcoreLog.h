@@ -17,12 +17,7 @@
 //  MsgexceptionLog declarations
 //
 #pragma once
-//  COleDateTime: from ATL on Windows, so the header compiles on its own there.
-//  Off Windows it is the MFC shim's (Platform/mfcshim.h, via stdafx.h), and
-//  there is no ATLComTime.h to include.
-#ifdef _WIN32
-#include <ATLComTime.h>
-#endif
+#include <ctime>                       // std::tm
 #include "Targetcore.h"                // Targetcore_EXT
 #include "Msgexception.h"
 
@@ -52,13 +47,13 @@ class Targetcore_EXT MsgexceptionLog : public P3PmsgItem
     // Utilities
     protected:
       BOOL
-        LogfileOpen ( COleDateTime &dtCurrentTime );
+        LogfileOpen ( const std::tm& tmCurrentTime );
       BOOL
         LogfileClose ( ) noexcept;
       int
-        LogfileWrite ( int nSubrecord, CString& strMessage );
+        LogfileWrite ( int nSubrecord, const P2PString& strMessage );
       BOOL
-        LogfileRollover ( COleDateTime& dtCurrentTime );
+        LogfileRollover ( const std::tm& tmCurrentTime );
      public: 
       void
         LogfileP2PeventCB ( P2Pevent *pP2Pevent );
@@ -86,12 +81,12 @@ class Targetcore_EXT MsgexceptionLog : public P3PmsgItem
       char              m_caMessageBuffer[8096];
       int               m_nBufferSize{0};
       P2PeventSinkID    m_nCBSinkID{0};
-      CString           m_strLocalAppDataFolder;
-      CString           m_strDestinPath;
-      CString           m_strLogfilePrefix;
-      CString           m_strFirstentryPrefix;
-      CString           m_strRollover;
+      P2PString           m_strLocalAppDataFolder;
+      P2PString           m_strDestinPath;
+      P2PString           m_strLogfilePrefix;
+      P2PString           m_strFirstentryPrefix;
+      P2PString           m_strRollover;
       int               m_fdExceptionLog{-1};
       int               m_nLogentries{0};
-      COleDateTime      m_dtStartup;
+      std::tm           m_tmStartup{};
 };

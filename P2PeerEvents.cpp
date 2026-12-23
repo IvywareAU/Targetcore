@@ -482,9 +482,9 @@ P2PeerEvents::On_SinkLoginAck ( P2PeerCon *pCon
              ->Message(L"Connection [%s] acknowledged"
                       , (P2PaddrSTR)pCon->GetP2Paddress() )
              ->Cancel();
-CString csP2PeerID1=strThisP2Paddr;
-//CString csP2PeerID2=GetP2PaddrHub();
-//CString csP2PeerID3=pCon->GetP2Paddress();
+P2PString csP2PeerID1=strThisP2Paddr;
+//P2PString csP2PeerID2=GetP2PaddrHub();
+//P2PString csP2PeerID3=pCon->GetP2Paddress();
       ASSERT(GetP2PaddrHub()==strThisP2Paddr);
 
       // Perform login acknowledgement processing

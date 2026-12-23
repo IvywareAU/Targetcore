@@ -819,7 +819,7 @@ class Targetcore_EXT P2PeerCon : public P2PeerConPlc
       P2PeerIDmap_e    m_eP2PeerIDmap;
       P2Paddr          m_oVNetPeer;      // VNet mount: the far hub P; null = not a mount
 
-      CString         *m_pstrVisualSummary;
+      P2PString         *m_pstrVisualSummary;
       P2PeerConMode_e  m_eP2PeerConMode;
 
       // The operator's trust CEILING for this connection - refer DemoteTrust().
@@ -871,9 +871,9 @@ class Targetcore_EXT P2PeerCon : public P2PeerConPlc
       // shared by the send path and the login signers, so what is signed is
       // what goes on the wire.  VNetMountOut returns false to DROP the message
       // (never the link): a message the mount cannot carry honestly
-      CString
+      P2PString
         VNetWireSrc ( P2PaddrSTR strSrc ) const;
-      CString
+      P2PString
         VNetWireDst ( P2PaddrSTR strDst ) const;
       bool
         VNetMountOut ( P2PeerMsg *pMsg );

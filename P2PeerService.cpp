@@ -593,13 +593,13 @@ P2PeerServiceEventLogSink ( P2Pevent_e eClass
 //         module (Targetcore, from TargetcoreEvt.mc), so the module is found
 //         from the address of code that lives in it.
 //
-//  Parameters:  CStringW& strModule
+//  Parameters:  P2PString& strModule
 //               Receives the full path on success, untouched on failure.
 //
 //  Returns:     bool
 //               true ... path resolved
 static bool
-P2PeerServiceEventModule ( CStringW& strModule )
+P2PeerServiceEventModule ( P2PString& strModule )
 {
     HMODULE hThis = 0;
     if ( !::GetModuleHandleExW ( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -707,7 +707,7 @@ P2PeerService::PostInstall ( )
 #if !defined(_WIN32)
     return;                            // no event log to register against
 #else
-    CStringW strModule;
+    P2PString strModule;
     if ( !P2PeerServiceEventModule ( strModule ) )
     {
       EVERR->MODULE
@@ -718,9 +718,9 @@ P2PeerService::PostInstall ( )
       return;
     }
 
-    CStringW strKey;
+    P2PString strKey;
     strKey.Format ( L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\%s"
-                  , (LPCWSTR)CStringW(m_szServiceName) );
+                  , (LPCWSTR)P2PString(m_szServiceName) );
 
     HKEY hKey = 0;
     LONG lResult = ::RegCreateKeyExW ( HKEY_LOCAL_MACHINE, strKey, 0, 0
@@ -830,9 +830,9 @@ void
 P2PeerService::PostUnInstall ( )
 {
 #if defined(_WIN32)
-    CStringW strKey;
+    P2PString strKey;
     strKey.Format ( L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\%s"
-                  , (LPCWSTR)CStringW(m_szServiceName) );
+                  , (LPCWSTR)P2PString(m_szServiceName) );
     ::RegDeleteKeyW ( HKEY_LOCAL_MACHINE, strKey );
 #endif
 }
@@ -934,7 +934,7 @@ P2PeerService::Run ( )
       // covers a host that has somehow arranged a viewable station for itself.
       P2Pevent::ForceTextOutput ( true );
 #if defined(_WIN32)
-      s_hP2PeventLog = ::RegisterEventSourceW ( 0, CStringW(m_szServiceName) );
+      s_hP2PeventLog = ::RegisterEventSourceW ( 0, P2PString(m_szServiceName) );
       if ( s_hP2PeventLog )
         s_pfnP2PeventWas = P2Pevent::SetTextSink ( &P2PeerServiceEventLogSink );
 #endif

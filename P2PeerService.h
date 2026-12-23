@@ -153,9 +153,9 @@ class Targetcore_EXT P2PeerService
     // Attributes
     private:
       P2PeerHub              *m_pP2PeerHub;
-      CString                 m_strServiceName;
-      CString                 m_strDisplayName;
-      CString                 m_strServiceDesc;
+      P2PString                 m_strServiceName;
+      P2PString                 m_strDisplayName;
+      P2PString                 m_strServiceDesc;
       bool                    m_bStarted;
       bool                    m_bPaused;
       bool                    m_bConsole;

@@ -46,12 +46,12 @@ void AssignP2PmsgConAddr ( P2PeerCon *pCon, P2Paddr& rThat, const P2Paddr& oNew,
 //       : Copied straight away, before any other accessor runs. Off Windows
 //         c_wstr() hands out a ring of thread-local buffers that the next
 //         accessor recycles (refer GetScopeOrDestin), so the argument must be
-//         a fresh call and the result is a CString, never the pointer
+//         a fresh call and the result is a P2PString, never the pointer
 //
-static inline CString
+static inline P2PString
 HeldAddr ( P2PaddrSTR p, LPCWSTR lpszIfNull = L"" )
 {
-    return CString ( p ? p : lpszIfNull );
+    return P2PString ( p ? p : lpszIfNull );
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -949,8 +949,8 @@ ASSERT(m_eP2PeerConMode!=P2PeerCon_SERVICE);
             //  the origin asked to be hidden.  Refer WaivedBodyLeavesProcess
             if ( bWaived )
             {
-              CString strSrcW = HeldAddr ( m_pP2PeerMsgSend->GetSource ( ) );
-              CString strDstW = HeldAddr ( m_pP2PeerMsgSend->GetScopeOrDestin ( ) );
+              P2PString strSrcW = HeldAddr ( m_pP2PeerMsgSend->GetSource ( ) );
+              P2PString strDstW = HeldAddr ( m_pP2PeerMsgSend->GetScopeOrDestin ( ) );
               EVWRN->Module (__FUNCTION__)->AFPcon(this)
                    ->Message(_T("Refused [%s] -> [%s]: its origin waived the "
                                 "seal for an in-process destination, and this "
@@ -3305,10 +3305,10 @@ P2PeerCon::SetVNetMount ( P2PaddrSTR strPeerHub )
 //
 //  The source as the far network names it: P:s
 //
-CString
+P2PString
 P2PeerCon::VNetWireSrc ( P2PaddrSTR strSrc ) const
 {
-    CString str = m_oVNetPeer.c_wstr ( );
+    P2PString str = m_oVNetPeer.c_wstr ( );
     str += L":";
     str += strSrc ? strSrc : L"";
     return str;
@@ -3321,14 +3321,14 @@ P2PeerCon::VNetWireSrc ( P2PaddrSTR strSrc ) const
 //         address is H:P-root or P:H by construction); for an application
 //         message VNetMountOut refuses it
 //
-CString
+P2PString
 P2PeerCon::VNetWireDst ( P2PaddrSTR strDst ) const
 {
     const P2Paddr oDst ( strDst ? strDst : L"" );
-    CString strVNet = oDst.GetVNet ( );          // copied out of the ring
+    P2PString strVNet = oDst.GetVNet ( );          // copied out of the ring
     if ( oDst.HasVNet ( ) && GetP2PaddrHub ( ) == (P2PaddrSTR)strVNet )
-      return CString ( oDst.GetVNetAddr ( ) );
-    return CString ( strDst ? strDst : L"" );
+      return P2PString ( oDst.GetVNetAddr ( ) );
+    return P2PString ( strDst ? strDst : L"" );
 }
 
 //
@@ -3351,8 +3351,8 @@ P2PeerCon::VNetMountOut ( P2PeerMsg *pMsg )
 
     //  Copies, for the reason RouteP2PeerMsg gives: off Windows the accessors
     //  hand back recycled thread-local slots
-    CString strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
-    CString strDstHeld = HeldAddr ( pMsg->GetDestin ( ) );
+    P2PString strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
+    P2PString strDstHeld = HeldAddr ( pMsg->GetDestin ( ) );
 
     const bool bHandshake = pMsg->Map_MatchName ( P2Pmsg_Login    ) ||
                             pMsg->Map_MatchName ( P2Pmsg_LoginAck ) ||
@@ -3362,7 +3362,7 @@ P2PeerCon::VNetMountOut ( P2PeerMsg *pMsg )
     if ( !bHandshake )
     {
       const P2Paddr oDst ( strDstHeld );
-      CString strVNet = oDst.GetVNet ( );
+      P2PString strVNet = oDst.GetVNet ( );
       const bool bMine = oDst.HasVNet ( ) && GetP2PaddrHub ( ) == (P2PaddrSTR)strVNet;
       const TCHAR *pszWhy = 0;
       if ( pMsg->IsFannedOut ( ) )
@@ -3379,7 +3379,7 @@ P2PeerCon::VNetMountOut ( P2PeerMsg *pMsg )
       if ( !pszWhy && pMsg->IsSealed ( ) )
       {
         P2PeerHub *pHub = GetAuthHub ( );
-        CString    strScopeHeld = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
+        P2PString    strScopeHeld = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
         const size_t cbIn   = pMsg->DataSize ( );
         const size_t cbRoom = p2pseal::OpenedSize ( cbIn );
         std::vector<unsigned char> vPlain ( cbRoom ? cbRoom : 1 );
@@ -3571,7 +3571,7 @@ P2PeerCon::GateAppMsgInbound ( P2PeerMsg *pMsg )
       //  fix as P2PeerHub::RouteP2PeerMsg and WrappedResponseFactory before it
       //      : The refusal message below reads it too, so this also stops that
       //        diagnostic naming the wrong address on the pre-existing path
-      CString    strSourceHeld = strSourceNow;
+      P2PString    strSourceHeld = strSourceNow;
       P2PaddrSTR strSource     = (P2PaddrSTR)strSourceHeld;
       bool       bBound        = m_oThatP2Paddr.IsRable ( strSource ) ? true : false;
 
@@ -3585,7 +3585,7 @@ P2PeerCon::GateAppMsgInbound ( P2PeerMsg *pMsg )
       if ( bVNetMount )
       {
         const P2Paddr oSrc ( strSource );
-        CString strVNet = oSrc.GetVNet ( );
+        P2PString strVNet = oSrc.GetVNet ( );
         bBound = oSrc.HasVNet ( ) && GetP2PaddrHub ( ) == (P2PaddrSTR)strVNet;
       }
 
@@ -3682,13 +3682,13 @@ P2PeerCon::SealAppMsgOutbound ( P2PeerMsg *pMsg )
     //      : COPIED before anything else reads the message.  Off Windows
     //        c_wstr() hands out a ring of thread-local buffers that the next
     //        accessor recycles (refer GetScopeOrDestin), so the pointer is
-    //        compared straight away and held as a CString from then on
+    //        compared straight away and held as a P2PString from then on
     P2PaddrSTR strScopeNow = pMsg->GetScopeOrDestin ( );
     if ( !strScopeNow || !*strScopeNow )
       return true;
     if ( m_oThatP2Paddr == strScopeNow )
       return true;
-    CString    strScopeHeld = strScopeNow;
+    P2PString    strScopeHeld = strScopeNow;
     P2PaddrSTR strScope     = (P2PaddrSTR)strScopeHeld;
 
     // Already sealed?
@@ -3804,7 +3804,7 @@ P2PeerCon::SealAppMsgOutbound ( P2PeerMsg *pMsg )
     if ( !pMsg->IsFannedOut ( ) && StaysInProcess ( ) &&
          pHub -> IsEndToEndWaivedInProcess ( ) )
     {
-      CString strSrcWaive = HeldAddr ( pMsg->GetSource ( ) );
+      P2PString strSrcWaive = HeldAddr ( pMsg->GetSource ( ) );
       if ( IsP2PmsgHubInProcess ( strScope ) &&
            IsP2PmsgHubInProcess ( (P2PaddrSTR)strSrcWaive ) )
         return true;
@@ -3819,7 +3819,7 @@ P2PeerCon::SealAppMsgOutbound ( P2PeerMsg *pMsg )
       return true;
 
     // Seal
-    CString    strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
+    P2PString    strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
     P2PaddrSTR strSrc     = (P2PaddrSTR)strSrcHeld;
 
     // The plaintext: the raw payload where it lies, or a P3P body packed
@@ -3986,7 +3986,7 @@ P2PeerCon::RefuseOversizedOutbound ( P2PeerMsg *pMsg, DWORD dwFrame )
           if ( pReport )
           {
             //  A COPY, not the reference's c_wstr() - refer StampReportOrigin
-            const CString strHub = GetP2PaddrHub ( ) . c_wstr ( );
+            const P2PString strHub = GetP2PaddrHub ( ) . c_wstr ( );
             if ( !strHub.IsEmpty ( ) )
               pReport -> SetSource ( (P2PaddrSTR)strHub );
             delete m_pP2PeerTarget -> PostP2PeerMsg ( pReport );
@@ -4028,17 +4028,17 @@ P2PeerCon::OpenAppMsgInbound ( P2PeerMsg *pMsg )
     //        destination test is the same one the router will apply, asked
     //        early so a relay does no crypto at all
     const P2Paddr oThisHub = GetP2PaddrHub ( );
-    CString       strDstHeld = HeldAddr ( pMsg->GetDestin ( ) );
+    P2PString       strDstHeld = HeldAddr ( pMsg->GetDestin ( ) );
     P2PaddrSTR    strDst     = (P2PaddrSTR)strDstHeld;
     if ( oThisHub.IsNull ( ) || !strDst || !*strDst )
       return;
     if ( !( oThisHub == strDst ) )
       return;
 
-    CString    strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
+    P2PString    strSrcHeld = HeldAddr ( pMsg->GetSource ( ) );
     P2PaddrSTR strSrc     = (P2PaddrSTR)strSrcHeld;
 
-    CString    strScopeHeld = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
+    P2PString    strScopeHeld = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
     P2PaddrSTR strScopeOpen = (P2PaddrSTR)strScopeHeld;
 
     const size_t cbIn    = pMsg->DataSize ( );
@@ -4237,7 +4237,7 @@ P2PeerCon::GateRelayInbound ( P2PeerMsg *pMsg )
     //        it if that hub admitted it
     if ( StaysInProcess ( ) && pHub -> IsEndToEndWaivedInProcess ( ) )
     {
-      CString strSrcWaive = HeldAddr ( pMsg->GetSource ( ) );
+      P2PString strSrcWaive = HeldAddr ( pMsg->GetSource ( ) );
       if ( IsP2PmsgHubInProcess ( (P2PaddrSTR)strSrcWaive ) )
         return;
     }
@@ -4265,11 +4265,11 @@ P2PeerCon::GateRelayInbound ( P2PeerMsg *pMsg )
     //        untouched by every hop, so anything it covers must survive
     //        re-addressing - and Dst does not.  Refer TMsg_Scp in P2PeerMsg.h;
     //        for a unicast nothing is stamped and this IS GetDestin()
-    CString    strSrc  = HeldAddr ( pMsg->GetSource ( ) );
-    CString    strDst  = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
-    CString    strName = pMsg->c_name    ( ) ? pMsg->c_name    ( ) : L"";
-    CString    strPeer = m_oThatP2Paddr.c_wstr ( );
-    CString    strClaimed = strSrc;
+    P2PString    strSrc  = HeldAddr ( pMsg->GetSource ( ) );
+    P2PString    strDst  = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
+    P2PString    strName = pMsg->c_name    ( ) ? pMsg->c_name    ( ) : L"";
+    P2PString    strPeer = m_oThatP2Paddr.c_wstr ( );
+    P2PString    strClaimed = strSrc;
 
     p2pauth::AuthResult eResult = p2pauth::AuthErrFormat;
     long                nSkew   = 0;
@@ -4336,7 +4336,7 @@ P2PeerCon::GateRelayInbound ( P2PeerMsg *pMsg )
                           "refused: %s")
                       , (P2PaddrSTR)strPeer
                       , (P2PaddrSTR)strClaimed
-                      , CString(p2pauth::AuthResultText(eResult)).GetString() );
+                      , P2PString(p2pauth::AuthResultText(eResult)).GetString() );
       if ( !pvAtt || !cbAtt )
         pEvent = pEvent -> Advice_T ("No attestation was attached.  The origin "
                                      "must set RequireRelayAuth(true) and hold "
@@ -4419,10 +4419,10 @@ P2PeerCon::AttestAppMsgOutbound ( P2PeerMsg *pMsg )
     //        "signature does not verify" and the LINK DROPPED - measured,
     //        p2p_sealbcast phase 3.  GateRelayInbound reads the same accessor,
     //        and for a unicast both are GetDestin()
-    CString  strHub  = oThisHub.c_wstr ( );
-    CString  strSrc  = pMsg->GetSource ( );
-    CString  strDst  = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
-    CString  strName = pMsg->c_name    ( ) ? pMsg->c_name    ( ) : L"";
+    P2PString  strHub  = oThisHub.c_wstr ( );
+    P2PString  strSrc  = pMsg->GetSource ( );
+    P2PString  strDst  = HeldAddr ( pMsg->GetScopeOrDestin ( ) );
+    P2PString  strName = pMsg->c_name    ( ) ? pMsg->c_name    ( ) : L"";
 
     // Is the destination a hub in THIS process, on a hub that has waived?
     // NOTES: The other half of the §6.3 waiver, and it is placed AFTER the
@@ -4443,7 +4443,7 @@ P2PeerCon::AttestAppMsgOutbound ( P2PeerMsg *pMsg )
     //        recycled ring of 16 thread-local buffers - and putting a test
     //        with its own accessor calls in the middle of that group is the
     //        mistake GateRelayInbound's header records having already been
-    //        made once.  Four CString copies on a message about to skip a
+    //        made once.  Four P2PString copies on a message about to skip a
     //        468 us signature is not a trade worth thinking about
     //      : SILENT, unlike the "could not sign" ending below.  A waived
     //        message is not a failure to attest, it is a decision not to, and
@@ -4508,7 +4508,7 @@ P2PeerCon::AttestAppMsgOutbound ( P2PeerMsg *pMsg )
     EVWRN->Module (__FUNCTION__)->AFPcon(this)
          ->Message(_T("Could not attest [%s] as origin [%s]: %s")
                   , (P2PaddrSTR)strSrc, (P2PaddrSTR)strHub
-                  , CString(p2pauth::AuthResultText(eResult)).GetString() )
+                  , P2PString(p2pauth::AuthResultText(eResult)).GetString() )
          ->Advice_T ("A peer requiring relay attestation will refuse this "
                      "message")
          ->Display()->SetLast();
@@ -4655,8 +4655,8 @@ P2PeerCon::AuthGateInbound ( P2PeerMsg *pMsg, bool bAck )
     //         two have to survive as far as AuthVerifyLogin/Ack below, and
     //         they ARE the transcript the signature covers.  See the same
     //         mistake, and what it cost, in P2PeerHub::RouteP2PeerMsg.
-    CString    strSrc = pMsg ? pMsg->GetSource ( ) : (P2PaddrSTR)0;
-    CString    strDst = pMsg ? pMsg->GetDestin ( ) : (P2PaddrSTR)0;
+    P2PString    strSrc = pMsg ? pMsg->GetSource ( ) : (P2PaddrSTR)0;
+    P2PString    strDst = pMsg ? pMsg->GetDestin ( ) : (P2PaddrSTR)0;
     P2PaddrSTR pSrc   = pMsg ? (P2PaddrSTR)strSrc : 0;
     P2PaddrSTR pDst   = pMsg ? (P2PaddrSTR)strDst : 0;
 
@@ -4726,7 +4726,7 @@ P2PeerCon::AuthGateInbound ( P2PeerMsg *pMsg, bool bAck )
              ->Message(_T("%s login from [%s] refused: %s")
                       , bAck ? _T("Acknowledged") : _T("Claimed")
                       , oClaimed.c_wstr ( )
-                      , CString(p2pauth::AuthResultText(eResult)).GetString() );
+                      , P2PString(p2pauth::AuthResultText(eResult)).GetString() );
       if ( eResult == p2pauth::AuthErrSkew )
         pEvent = pEvent -> Advice (_T("Peer clock is %ld seconds behind this hub")
                                   , nSkew );
@@ -4874,8 +4874,8 @@ P2PeerCon::LoginSend ( const void *pvLoginMsg, P2Psize_t iSize )
       //  Across a VNet mount, the addresses the message will CARRY are the
       //  rewritten ones (VNetMountOut, on the send path), so those are what
       //  is signed - the far end verifies against the wire
-      CString strThis = GetP2PaddrHub().c_wstr();
-      CString strThat = m_oThatP2Paddr.c_wstr();
+      P2PString strThis = GetP2PaddrHub().c_wstr();
+      P2PString strThat = m_oThatP2Paddr.c_wstr();
       if ( IsVNetMount ( ) )
       {
         strThis = VNetWireSrc ( strThis );
@@ -4889,7 +4889,7 @@ P2PeerCon::LoginSend ( const void *pvLoginMsg, P2Psize_t iSize )
       if ( eAuth != p2pauth::AuthOk )
         EVERR->Module (__FUNCTION__)->AFPcon(this)
              ->Message(_T("Could not sign the login: %s")
-                      , CString(p2pauth::AuthResultText(eAuth)).GetString() )
+                      , P2PString(p2pauth::AuthResultText(eAuth)).GetString() )
              ->Advice_T ("Identity key loaded with SetIdentity()?")
              ->Throw();
 
@@ -5190,8 +5190,8 @@ P2PeerCon::LoginAck ( const P2Paddr& oThatP2Paddr
     {
       unsigned char       aBlock[p2pauth::kAuthAckLen];
       //  Rewritten across a VNet mount, as LoginSend does and for its reason
-      CString strThis = GetP2PaddrHub().c_wstr();
-      CString strThat = m_oThatP2Paddr.c_wstr();
+      P2PString strThis = GetP2PaddrHub().c_wstr();
+      P2PString strThat = m_oThatP2Paddr.c_wstr();
       if ( IsVNetMount ( ) )
       {
         strThis = VNetWireSrc ( strThis );
@@ -5205,7 +5205,7 @@ P2PeerCon::LoginAck ( const P2Paddr& oThatP2Paddr
       if ( eAuth != p2pauth::AuthOk )
         EVERR->Module (__FUNCTION__)->AFPcon(this)
              ->Message(L"Could not sign the login acknowledgement: %s"
-                      , CString(p2pauth::AuthResultText(eAuth)).GetString() )
+                      , P2PString(p2pauth::AuthResultText(eAuth)).GetString() )
              ->Advice_T ("Identity key loaded with SetIdentity()?")
              ->Throw();
 
@@ -6426,7 +6426,7 @@ P2PeerCon::GetVisualRTSummary ( )
 {
     // Container
     if ( !m_pstrVisualSummary )
-      m_pstrVisualSummary = new CString ( );
+      m_pstrVisualSummary = new P2PString ( );
 
     // Simply encode header
     m_pstrVisualSummary
@@ -6573,12 +6573,12 @@ P2PeerCon::WaivedBodyLeavesProcess ( P2PeerMsg *pMsg )
       return false;
     if ( m_oThatP2Paddr == strScopeNow )
       return false;
-    CString strScope = strScopeNow;
+    P2PString strScope = strScopeNow;
     // NOTES: HasBody, not DataSize: a P3P body has no raw payload but is
     //        still a body to protect (2026-12-13)
     if ( pMsg->IsSealed ( ) || pMsg->IsFannedOut ( ) || !pMsg->HasBody ( ) )
       return false;
-    CString strSrc   = HeldAddr ( pMsg->GetSource ( ) );
+    P2PString strSrc   = HeldAddr ( pMsg->GetSource ( ) );
 
     if ( !IsP2PmsgHubInProcess ( (P2PaddrSTR)strScope ) )
       return false;

@@ -858,7 +858,7 @@ P2PeerHub::PostP2PeerCon ( P2PeerCon *pCon, P2PumpID nPumpID )
     // NOT the stack-local copy oP2PaddrCon — P2Pmsg.strP2Paddr keeps a raw pointer and
     // the pump dispatches CN_P2PeerCon on another thread after this frame returns, so a
     // pointer into oP2PaddrCon is a use-after-return (ASan stack-use-after-return; masked
-    // on Windows only because the pointed-at CString buffer is heap/refcounted). Every
+    // on Windows only because the pointed-at CString buffer was heap/refcounted). Every
     // other CN_P2PeerCon post already passes GetP2Paddress() for exactly this reason.
     PostP2Pmsg ( pCon->GetP2Paddress(), CN_P2PeerCon, P2P_Startup
                , pCon, (P2PeerMsg *)0, nPumpID );
@@ -1223,7 +1223,7 @@ P2PeerHub::RouteP2PeerMsg ( P2PeerMsg *pMsg )
     //  path, whose report was itself undeliverable, and each round wrapped the
     //  previous one - 2048, 5856, 14713, 35890 bytes - until the 64K message
     //  heap threw. That is the whole of the p2p_sealhop Linux failure.
-    CString      strP2PaddrMsg = pMsg -> GetDestin ( );
+    P2PString      strP2PaddrMsg = pMsg -> GetDestin ( );
     P2PaddrSTR   pP2PaddrMsg   = strP2PaddrMsg;
 
     // Facilitate message peeking
@@ -1238,7 +1238,7 @@ P2PeerHub::RouteP2PeerMsg ( P2PeerMsg *pMsg )
     //        mount takes it below whatever the three tests would say.  Asked
     //        once, from the copy, before the loop
     const P2Paddr oDstMsg ( pP2PaddrMsg );
-    CString       strDstVNet   = oDstMsg.GetVNet ( );
+    P2PString       strDstVNet   = oDstMsg.GetVNet ( );
     const bool    bDstMounted  = oDstMsg.HasVNet ( ) &&
                                  m_oP2PaddrHub == (P2PaddrSTR)strDstVNet;
 
@@ -1757,7 +1757,7 @@ P2PeerHub::On_P2PeerBCast ( P2PeerMsg *pMsg )
     //         re-scoping this paragraph exists to forbid
     if ( pMsg && !pMsg->IsFannedOut ( ) && pMsg->GetDestin ( ) )
     {
-      CString strScopeHeld = pMsg->GetDestin ( );
+      P2PString strScopeHeld = pMsg->GetDestin ( );
       pMsg -> SetScope ( (P2PaddrSTR)strScopeHeld );
     }
 
@@ -1854,7 +1854,7 @@ P2PeerHub::On_P2PeerUCast ( P2PeerMsg *pMsg )
     //         an accessor call
     if ( pMsg && !pMsg->IsFannedOut ( ) && pMsg->GetDestin ( ) )
     {
-      CString strScopeHeld = pMsg->GetDestin ( );
+      P2PString strScopeHeld = pMsg->GetDestin ( );
       pMsg -> SetUpScope ( (P2PaddrSTR)strScopeHeld );
     }
 

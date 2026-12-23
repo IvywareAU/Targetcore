@@ -579,7 +579,7 @@ class Targetcore_EXT P2PeerMsg : public P3PmsgBSTR
     private:
       P2PeerMsg    *m_pP2PmsgWrap{nullptr};
       char          m_szVisualHdr[128];
-      CString      *m_pstrVisualSummary{nullptr};
+      P2PString      *m_pstrVisualSummary{nullptr};
       P2PeerMsg    *m_pP2PmsgParent{nullptr};
     protected:
       friend class P2PeerTarget;

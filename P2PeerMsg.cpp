@@ -521,8 +521,8 @@ P2PeerMsg::WrappedResponseFactory ( P2PmsgID pszMsg
     //        records the sizes it grew to at P2PeerHub.cpp:715-725.  A test
     //        that asserts the report ARRIVES is what finally reached this one
 //Print(stdout);
-    const CString strDestin = GetDestin ( );
-    const CString strSource = GetSource ( );
+    const P2PString strDestin = GetDestin ( );
+    const P2PString strSource = GetSource ( );
     P2PeerMsgSP spMsg = new P2PeerMsg ( (P2PaddrSTR)strDestin, (P2PaddrSTR)strSource
                                       , pszMsg, pvMsgData, iDataSize );
     //if ( GetP2Pmsgnn() == VBLock_Addr16 )
@@ -575,7 +575,7 @@ P2PeerMsg::WrappedResponseFactory ( P2PmsgID pszMsg
       // Snapshots again, for the reason given at the top of this function: the
       // name and the two addresses are all ring pointers off Windows, and each
       // call below spends slots before the previous value has been copied out
-      const CString strName = c_name ( );
+      const P2PString strName = c_name ( );
       P2PeerMsg oStub ( (P2PmsgID)strName );
       oStub.SetSource ( (P2PaddrSTR)strSource );
       oStub.SetDestin ( (P2PaddrSTR)strDestin );
@@ -1051,7 +1051,7 @@ P2PeerMsg::GetVisualRTSummary ( )
 {
     // Container
     if ( !m_pstrVisualSummary )
-      m_pstrVisualSummary = new CString ( );
+      m_pstrVisualSummary = new P2PString ( );
 
     // Simply encode header
     m_pstrVisualSummary

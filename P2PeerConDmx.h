@@ -116,6 +116,6 @@ class Targetcore_EXT P2PeerConDmx : public P2PeerCon
     // Attributes
     protected:
       P2PeerConDmx    *m_pConThat;
-      CString          m_sServiceName;
+      P2PString          m_sServiceName;
 };
 
