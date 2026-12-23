@@ -22,10 +22,6 @@
 //                      
 #pragma once
 
-#ifndef NO_DEBUG_NEW
-#define new DEBUG_NEW
-#endif
-
 #include "P2Peer.h"
 #include "P2PeerMsg.h"
 

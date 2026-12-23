@@ -18,7 +18,7 @@
 //
 
 #pragma once
-#include <vector>   // P2Padomain::m_vDomains - before any header that defines new as DEBUG_NEW
+#include <vector>   // P2Padomain::m_vDomains
 #include "Targetcore.h"
 
 //

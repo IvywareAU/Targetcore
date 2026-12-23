@@ -22,11 +22,7 @@
 
 #pragma once
 
-#include <deque>    // m_oP2PeerMsgQue - before DEBUG_NEW, as P2PeerCon.h explains
-
-#ifndef NO_DEBUG_NEW
-#define new DEBUG_NEW
-#endif
+#include <deque>    // m_oP2PeerMsgQue
 
 #include "P2PeerMsg.h"
 

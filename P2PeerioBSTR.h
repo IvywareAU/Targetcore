@@ -23,10 +23,6 @@
 
 #pragma once
 
-#ifndef NO_DEBUG_NEW
-#define new DEBUG_NEW
-#endif
-
 #include "P2Peerio.h"
 
 //

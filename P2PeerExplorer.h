@@ -20,7 +20,7 @@
 //         
 #pragma once
 
-#include <list>     // the registration lists - before any header that defines new as DEBUG_NEW
+#include <list>     // the registration lists
 #include "P2PeerHub.h"
 
 #define P2PeerExpump_EOD
