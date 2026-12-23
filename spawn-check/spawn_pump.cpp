@@ -14,15 +14,18 @@
 // permissions and limitations under the License.
 //
 //
-//  spawn_pump.cpp - SpawnPump() gives back the thread handle when it returns 0
+//  spawn_pump.cpp - SpawnPump() and SpawnHub() give back the thread handle when
+//  they return 0
 //
 //  NOTES: The caller gets no handle to close then, so one that is left open is
-//         lost. It happened whenever the pump ended before SpawnPump() found it
-//       : Two ways for a pump to end at once:
-//           no pump.. The thread ends without creating one, so SpawnPump()
-//                     returns 0 every time
-//           short.... The pump is created and has nothing to do. SpawnPump()
-//                     may find it or not, and only the second returns 0
+//         lost. It happened whenever the pump or hub ended before it was found
+//       : Two ways for one to end at once:
+//           none..... The thread ends without creating one, so 0 is returned
+//                     every time
+//           short.... It is created and has nothing to do. It may be found or
+//                     not, and only the second returns 0
+//       : Under TSan the short ones also show that the pump id and the hub id are
+//         not read and cleared at the same time
 //       : What is counted: on Windows the handles this process has open. The
 //         handles of the Linux shim are objects, so there it is the blocks that
 //         new has handed out
@@ -85,8 +88,24 @@ class ShortTarget : public P2PeerTarget
         RunPump ( ) override { ++m_nRuns; }
 };
 
+class ShortHub : public P2PeerHub
+{
+    public:
+      ShortHub ( ) : P2PeerHub ( L"Short.Hub" )
+      {
+          RequireAuth      ( false );
+          RequireSeal      ( false );
+          RequireRelayAuth ( false );
+      }
+      ~ShortHub ( ) { CloseHub ( ); }
+      std::atomic<int> m_nRuns { 0 };
+
+      virtual void
+        RunHub ( ) override { ++m_nRuns; }
+};
+
 static DWORD WINAPI
-ProcNoPump ( void * )
+ProcNothing ( void * )
 {
     return 0;
 }
@@ -95,35 +114,39 @@ ProcNoPump ( void * )
 static P2PumpID s_nPumpIDs[2 * (kSpawns + 1)];
 static int      s_nNext = 0;
 
-//  Returns the number of times SpawnPump() returned 0, or -1 if a pump did not end
-static int
-Spawn ( P2PeerTarget& oTarget, LPTHREAD_START_ROUTINE pfnThreadProc, int nSpawns )
+static HANDLE
+SpawnOne ( P2PeerTarget& oTarget, LPTHREAD_START_ROUTINE pfnThreadProc )
 {
-    int nZero = 0;
-    for ( int i = 0; i < nSpawns; i++ )
-    {
-      HANDLE hThread = oTarget.SpawnPump ( pfnThreadProc, NULL, L"Short", &s_nPumpIDs[s_nNext++] );
-      if ( !hThread )
-      {
-        ++nZero;
-        continue;
-      }
-      const bool bEnded = WaitForSingleObject ( hThread, 10000 ) == WAIT_OBJECT_0;
-      CloseHandle ( hThread );
-      if ( !bEnded )
-        return -1;
-    }
-    return nZero;
+    return oTarget.SpawnPump ( pfnThreadProc, NULL, L"Short", &s_nPumpIDs[s_nNext++] );
 }
 
 static bool
-GivesBack ( const char *pszName, P2PeerTarget& oTarget, LPTHREAD_START_ROUTINE pfnThreadProc
-          , bool bAlwaysZero )
+Ended ( HANDLE hThread )
 {
-    Spawn ( oTarget, pfnThreadProc, 1 );             // What is only ever made once
+    const bool bEnded = WaitForSingleObject ( hThread, 10000 ) == WAIT_OBJECT_0;
+    CloseHandle ( hThread );
+    return bEnded;
+}
+
+//  Runs fnSpawn kSpawns times. It returns 1 for a spawn that returned 0, 0 for one
+//  that returned a handle, and -1 when the thread did not end or did not run
+template <class Fnc>
+static bool
+GivesBack ( const char *pszName, bool bAlwaysZero, Fnc fnSpawn )
+{
+    fnSpawn ( );                       // What is only ever made once
     Sleep ( 50 );
     const long nBefore = OpenCount ( );
-    const int  nZero   = Spawn ( oTarget, pfnThreadProc, kSpawns );
+    int  nZero = 0;
+    bool bRan  = true;
+    for ( int i = 0; i < kSpawns; i++ )
+    {
+      const int nResult = fnSpawn ( );
+      if ( nResult < 0 )
+        bRan = false;
+      else
+        nZero += nResult;
+    }
 
     //  A thread that was let go may still be ending
     long nLeft = OpenCount ( ) - nBefore;
@@ -132,10 +155,11 @@ GivesBack ( const char *pszName, P2PeerTarget& oTarget, LPTHREAD_START_ROUTINE p
       Sleep ( 10 );
       nLeft = OpenCount ( ) - nBefore;
     }
-    const bool bOk = nBefore >= 0 && nZero >= 0 && nLeft <= kSlack
+    const bool bOk = nBefore >= 0 && bRan && nLeft <= kSlack
                   && ( !bAlwaysZero || nZero == kSpawns );
-    printf ( "%s  %s: %d spawned, SpawnPump() returned 0 for %d, %ld left open\n"
-           , bOk ? "ok  " : "FAIL", pszName, kSpawns, nZero, nLeft );
+    printf ( "%s  %s: %d spawned, 0 returned for %d, %ld left open%s\n"
+           , bOk ? "ok  " : "FAIL", pszName, kSpawns, nZero, nLeft
+           , bRan ? "" : ", not all of them ran and ended" );
     fflush ( stdout );
     return bOk;
 }
@@ -157,15 +181,41 @@ Run ( )
     }
 
     int nResult = 0;
-    if ( !GivesBack ( "no pump", oTarget, ProcNoPump, true ) )
+    if ( !GivesBack ( "no pump", true, [&]
+         {
+           HANDLE hPump = SpawnOne ( oTarget, ProcNothing );
+           return !hPump ? 1 : Ended ( hPump ) ? 0 : -1;
+         } ) )
       nResult = 1;
-    if ( !GivesBack ( "short", oTarget, NULL, false ) )
+    if ( !GivesBack ( "short pump", false, [&]
+         {
+           HANDLE hPump = SpawnOne ( oTarget, NULL );
+           return !hPump ? 1 : Ended ( hPump ) ? 0 : -1;
+         } ) )
       nResult = 1;
     if ( oTarget.m_nRuns != kSpawns + 1 )
     {
-      printf ( "FAIL  short: %d of %d pumps ran\n", (int)oTarget.m_nRuns, kSpawns + 1 );
+      printf ( "FAIL  short pump: %d of %d ran\n", (int)oTarget.m_nRuns, kSpawns + 1 );
       nResult = 1;
     }
+
+    //  A hub each time: one whose thread never made a hub cannot be spawned again
+    if ( !GivesBack ( "no hub", true, [ ]
+         {
+           ShortHub oShort;
+           HANDLE hHub = oShort.SpawnHub ( ProcNothing );
+           return !hHub ? 1 : Ended ( hHub ) ? 0 : -1;
+         } ) )
+      nResult = 1;
+    if ( !GivesBack ( "short hub", false, [ ]
+         {
+           ShortHub oShort;
+           HANDLE hHub = oShort.SpawnHub ( );
+           const bool bEnded = !hHub || Ended ( hHub );
+           oShort.CloseHub ( );
+           return !bEnded || oShort.m_nRuns != 1 ? -1 : hHub ? 0 : 1;
+         } ) )
+      nResult = 1;
 
     oHub.CloseHub ( );
     WaitForSingleObject ( hThread, 5000 );
