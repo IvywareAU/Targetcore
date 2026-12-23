@@ -578,8 +578,21 @@ class P2PmsgPumpRegistry
     mutable std::shared_mutex                              m_oLock;
     std::unordered_map<DWORD_PTR, P2PmsgPump*>             m_oMap;
 };
-static P2PmsgPumpRegistry                                   s_ThreadID_P2PmsgPump;
-static CRITICAL_SECTION                                     s_oCSectionP2PmsgPump;
+//  A process-wide lock that has its cache line to itself
+//  NOTES: Without this, whatever the linker puts beside the lock shares its line,
+//         and every thread waiting for the lock slows whoever uses the neighbour.
+//         Measured on Windows when MFC went and the static data moved: 4 threads
+//         calling P2PmsgPumpExists() took 11% longer, one thread the same
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable:4324)          // Padded: that is the purpose
+#endif
+struct alignas(64) P2PmsgLineCS : CRITICAL_SECTION { };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+alignas(64) static P2PmsgPumpRegistry                       s_ThreadID_P2PmsgPump;
+static P2PmsgLineCS                                         s_oCSectionP2PmsgPump;
 
 //  Connection -> hub registries, one for hub connections and one for explorer
 //  connections, keyed on the P2PeerCon's raw ADDRESS (refer the F-S5-5 notes
@@ -1280,8 +1293,8 @@ class P2PmsgHubRegistry
     EntryList                                              m_oList;
     std::unordered_map<DWORD, EntryList::iterator>         m_oIndex;
 };
-static P2PmsgHubRegistry                             s_ThreadID_P2PmsgHub;
-static CRITICAL_SECTION                              s_oCSectionP2PmsgHub;
+alignas(64) static P2PmsgHubRegistry                 s_ThreadID_P2PmsgHub;
+static P2PmsgLineCS                                  s_oCSectionP2PmsgHub;
 //  Hub address -> the registry entries carrying it (p2p_performance F-P4-11)
 //  NOTES: Under s_oCSectionP2PmsgHub, like the registry it mirrors.  Holds every
 //         REGISTERED hub with a non-empty address and nothing else, so it
