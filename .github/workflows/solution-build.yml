@@ -112,6 +112,13 @@ on:
         required: false
         default: ""
         type: string
+      dependents:
+        description: >-
+          Also build and run the published programs that use the C++ classes,
+          against master and against this ref.
+        required: false
+        default: false
+        type: boolean
       benchmark:
         description: >-
           Also run the speed comparison (bench/mfcstd), old refs against new, in one
@@ -569,6 +576,84 @@ jobs:
             src/Targetcore/out/baseline/*/results
             src/Targetcore/out/mfc-report.txt
           if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # The published programs that use the C++ classes, by hand only
+  # (workflow_dispatch with dependents on). "before" builds them against master
+  # of both libraries and "after" against the refs of this run, so a failure on
+  # both sides is not the change's. The patches in .github/ci/dependents are what
+  # those repositories need for P2PString; see build_dependents.ps1.
+  # ---------------------------------------------------------------------------
+  dependents:
+    if: inputs.dependents
+    name: Dependents ${{ matrix.side }} (${{ matrix.configuration }}|${{ matrix.platform }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+        platform: [x64, Win32]
+        configuration: [Debug, Release]
+        exclude:
+          - { platform: Win32, configuration: Debug }
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The patches match the files as committed
+      - run: git config --global core.autocrlf false
+      - name: Check out Targetcore (the commit under test)
+        uses: actions/checkout@v5
+        with:
+          path: ci
+      - name: Check out Targetcore
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.side == 'before' && 'master' || github.sha }}
+          path: mscs/Targetcore
+      - name: Check out Msgcore
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.MSGCORE_REPO }}
+          ref: ${{ matrix.side == 'before' && 'master' || inputs.msgcore_ref }}
+          token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
+          path: mscs/Msgcore
+      - name: Check out the dependents
+        run: |
+          foreach ($name in 'MsgcoreUtils', 'MsgcoreMFC', 'TargetcoreMFC', 'MsgFacade', 'TargetFacade', '_Msgcore_UseExamples', '_Targetcore_UseExamples') {
+            git clone -q --depth 1 "https://github.com/IvywareAU/$name" "mscs/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Write-Host "$name at $(git -C mscs/$name log --oneline -1)"
+            $patch = "$env:GITHUB_WORKSPACE/ci/.github/ci/dependents/$name.patch"
+            # MsgcoreUtils uses the library's own string class, which "before" lacks
+            if ((Test-Path $patch) -and -not ($name -eq 'MsgcoreUtils' -and '${{ matrix.side }}' -eq 'before')) {
+              git -C "mscs/$name" apply --verbose $patch
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: Restore OpenSSL (cached on Targetcore/vcpkg.json)
+        id: openssl-cache
+        if: matrix.platform == 'x64'
+        uses: actions/cache@v4
+        with:
+          path: mscs/Targetcore/vcpkg_installed
+          key: dependents-openssl-x64-windows-static-md-${{ hashFiles('mscs/Targetcore/vcpkg.json') }}
+      - name: Install OpenSSL (vcpkg, x64-windows-static-md)
+        if: matrix.platform == 'x64' && steps.openssl-cache.outputs.cache-hit != 'true'
+        working-directory: mscs/Targetcore
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -property installationPath
+          $vcpkg = Join-Path $vs 'VC\vcpkg\vcpkg.exe'
+          if (-not (Test-Path $vcpkg)) { $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe' }
+          & $vcpkg install --triplet x64-windows-static-md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build and run
+        run: >
+          ./ci/.github/ci/dependents/build_dependents.ps1 -Root mscs
+          -Configuration ${{ matrix.configuration }} -Platform ${{ matrix.platform }}
 
   # ---------------------------------------------------------------------------
   # Speed, old against new, by hand only (workflow_dispatch with benchmark on).

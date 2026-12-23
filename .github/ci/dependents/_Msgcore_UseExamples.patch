@@ -1,0 +1,248 @@
+diff --git a/DirectExamples/BstrWidthTest/BstrWidthTest.cpp b/DirectExamples/BstrWidthTest/BstrWidthTest.cpp
+index 919cc9b..c66cc48 100644
+--- a/DirectExamples/BstrWidthTest/BstrWidthTest.cpp
++++ b/DirectExamples/BstrWidthTest/BstrWidthTest.cpp
+@@ -391,7 +391,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/DataFieldTest/DataFieldTest.cpp b/DirectExamples/DataFieldTest/DataFieldTest.cpp
+index 776ea0d..56785e9 100644
+--- a/DirectExamples/DataFieldTest/DataFieldTest.cpp
++++ b/DirectExamples/DataFieldTest/DataFieldTest.cpp
+@@ -401,7 +401,7 @@ static void Demo_Events()
+     catch (P2Pevent* pCaught)
+     {
+         bThrew = true;
+-        const CString strMessage = pCaught ? pCaught->GetMessage() : CString(L"<null>");
++        const CString strMessage = pCaught ? CString(pCaught->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"  caught      : %s\n", (LPCWSTR)strMessage);
+         if (pCaught) pCaught->Cancel(false);
+     }
+@@ -449,7 +449,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/FieldAccessTest/FieldAccessTest.cpp b/DirectExamples/FieldAccessTest/FieldAccessTest.cpp
+index ccb85eb..f2878f5 100644
+--- a/DirectExamples/FieldAccessTest/FieldAccessTest.cpp
++++ b/DirectExamples/FieldAccessTest/FieldAccessTest.cpp
+@@ -327,7 +327,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/ListVectTest/ListVectTest.cpp b/DirectExamples/ListVectTest/ListVectTest.cpp
+index f700d3f..3be5d82 100644
+--- a/DirectExamples/ListVectTest/ListVectTest.cpp
++++ b/DirectExamples/ListVectTest/ListVectTest.cpp
+@@ -449,7 +449,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/MgrCApiTest/MgrCApiTest.cpp b/DirectExamples/MgrCApiTest/MgrCApiTest.cpp
+index b4636d6..7ad3735 100644
+--- a/DirectExamples/MgrCApiTest/MgrCApiTest.cpp
++++ b/DirectExamples/MgrCApiTest/MgrCApiTest.cpp
+@@ -615,7 +615,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent through the C boundary: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/MgrPersistTest/MgrPersistTest.cpp b/DirectExamples/MgrPersistTest/MgrPersistTest.cpp
+index 22f4062..5a91c8b 100644
+--- a/DirectExamples/MgrPersistTest/MgrPersistTest.cpp
++++ b/DirectExamples/MgrPersistTest/MgrPersistTest.cpp
+@@ -431,7 +431,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/RecursTimeTest/RecursTimeTest.cpp b/DirectExamples/RecursTimeTest/RecursTimeTest.cpp
+index 926a670..da42d5d 100644
+--- a/DirectExamples/RecursTimeTest/RecursTimeTest.cpp
++++ b/DirectExamples/RecursTimeTest/RecursTimeTest.cpp
+@@ -507,7 +507,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/DirectExamples/WsaQueryTest/WsaQueryTest.cpp b/DirectExamples/WsaQueryTest/WsaQueryTest.cpp
+index 42acc73..f5c6643 100644
+--- a/DirectExamples/WsaQueryTest/WsaQueryTest.cpp
++++ b/DirectExamples/WsaQueryTest/WsaQueryTest.cpp
+@@ -243,7 +243,7 @@ protected:
+                 // which then DROPS the connection (P2Pwin32.cpp:3279). A
+                 // client asking for a name that does not exist would silently
+                 // lose the link.
+-                const CString strMsg = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++                const CString strMsg = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+                 wprintf(L"[SERVER]   miss: %s\n", (LPCWSTR)strMsg);
+                 strReply = strPath + L"|MISS||0";
+                 if (pEVT) pEVT->Cancel(false);
+diff --git a/DirectExamples/WsaStoreTest/WsaStoreTest.cpp b/DirectExamples/WsaStoreTest/WsaStoreTest.cpp
+index 12a9449..2acd956 100644
+--- a/DirectExamples/WsaStoreTest/WsaStoreTest.cpp
++++ b/DirectExamples/WsaStoreTest/WsaStoreTest.cpp
+@@ -336,7 +336,7 @@ private:
+         catch (P2Pevent* pEVT)
+         {
+             InterlockedIncrement(&g_nFailed);
+-            const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++            const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+             wprintf(L"[SERVER] P2Pevent while rebuilding: %s\n", (LPCWSTR)strMessage);
+             fflush(stdout);
+             // Isolate/Cancel rather than let it escape: an exception leaving a
+diff --git a/FieldAccessExamples/BstrWidthTest/BstrWidthTest.cpp b/FieldAccessExamples/BstrWidthTest/BstrWidthTest.cpp
+index 6fab122..9105205 100644
+--- a/FieldAccessExamples/BstrWidthTest/BstrWidthTest.cpp
++++ b/FieldAccessExamples/BstrWidthTest/BstrWidthTest.cpp
+@@ -580,7 +580,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/FieldAccessExamples/DataFieldTest/DataFieldTest.cpp b/FieldAccessExamples/DataFieldTest/DataFieldTest.cpp
+index a2e5815..cb3cb4d 100644
+--- a/FieldAccessExamples/DataFieldTest/DataFieldTest.cpp
++++ b/FieldAccessExamples/DataFieldTest/DataFieldTest.cpp
+@@ -560,7 +560,7 @@ static void Demo_Events()
+     catch (P2Pevent* pCaught)
+     {
+         bThrew = true;
+-        const CString strMessage = pCaught ? pCaught->GetMessage() : CString(L"<null>");
++        const CString strMessage = pCaught ? CString(pCaught->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"  caught      : %s\n", (LPCWSTR)strMessage);
+         if (pCaught) pCaught->Cancel(false);
+     }
+@@ -632,7 +632,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/FieldAccessExamples/ListVectTest/ListVectTest.cpp b/FieldAccessExamples/ListVectTest/ListVectTest.cpp
+index 6dbefb0..e8b80e9 100644
+--- a/FieldAccessExamples/ListVectTest/ListVectTest.cpp
++++ b/FieldAccessExamples/ListVectTest/ListVectTest.cpp
+@@ -514,7 +514,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/FieldAccessExamples/MgrCApiTest/MgrCApiTest.cpp b/FieldAccessExamples/MgrCApiTest/MgrCApiTest.cpp
+index 2bdb3f7..e205bc8 100644
+--- a/FieldAccessExamples/MgrCApiTest/MgrCApiTest.cpp
++++ b/FieldAccessExamples/MgrCApiTest/MgrCApiTest.cpp
+@@ -854,7 +854,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent through the C boundary: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/FieldAccessExamples/MgrPersistTest/MgrPersistTest.cpp b/FieldAccessExamples/MgrPersistTest/MgrPersistTest.cpp
+index a9cdb1b..c87752e 100644
+--- a/FieldAccessExamples/MgrPersistTest/MgrPersistTest.cpp
++++ b/FieldAccessExamples/MgrPersistTest/MgrPersistTest.cpp
+@@ -490,7 +490,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/FieldAccessExamples/RecursTimeTest/RecursTimeTest.cpp b/FieldAccessExamples/RecursTimeTest/RecursTimeTest.cpp
+index 8567f49..1d69044 100644
+--- a/FieldAccessExamples/RecursTimeTest/RecursTimeTest.cpp
++++ b/FieldAccessExamples/RecursTimeTest/RecursTimeTest.cpp
+@@ -649,7 +649,7 @@ int main(int /*argc*/, char* /*argv*/[])
+     catch (P2Pevent* pEVT)
+     {
+         ++g_nFailed;
+-        const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++        const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+         wprintf(L"\nUNEXPECTED P2Pevent: %s\n", (LPCWSTR)strMessage);
+         if (pEVT) pEVT->Cancel(false);
+     }
+diff --git a/FieldAccessExamples/WsaQueryTest/WsaQueryTest.cpp b/FieldAccessExamples/WsaQueryTest/WsaQueryTest.cpp
+index 4cae6e2..7a57f5e 100644
+--- a/FieldAccessExamples/WsaQueryTest/WsaQueryTest.cpp
++++ b/FieldAccessExamples/WsaQueryTest/WsaQueryTest.cpp
+@@ -296,7 +296,7 @@ protected:
+                 // which then DROPS the connection (P2Pwin32.cpp:3279). A
+                 // client asking for a name that does not exist would silently
+                 // lose the link.
+-                const CString strMsg = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++                const CString strMsg = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+                 wprintf(L"[SERVER]   miss: %s\n", (LPCWSTR)strMsg);
+                 strType  = L"MISS";
+                 strValue.clear();
+@@ -375,7 +375,7 @@ protected:
+         {
+             // Never let it escape the handler: the pump would drop the link.
+             InterlockedIncrement(&g_nFailed);
+-            const CString strMsg = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++            const CString strMsg = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+             wprintf(L"[CLIENT] P2Pevent reading a reply: %s\n", (LPCWSTR)strMsg);
+             if (pEVT) pEVT->Cancel(false);
+         }
+diff --git a/FieldAccessExamples/WsaStoreTest/WsaStoreTest.cpp b/FieldAccessExamples/WsaStoreTest/WsaStoreTest.cpp
+index 61991a3..ce5bf02 100644
+--- a/FieldAccessExamples/WsaStoreTest/WsaStoreTest.cpp
++++ b/FieldAccessExamples/WsaStoreTest/WsaStoreTest.cpp
+@@ -428,7 +428,7 @@ private:
+         catch (P2Pevent* pEVT)
+         {
+             InterlockedIncrement(&g_nFailed);
+-            const CString strMessage = pEVT ? pEVT->GetMessage() : CString(L"<null>");
++            const CString strMessage = pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"<null>");
+             wprintf(L"[SERVER] P2Pevent while rebuilding: %s\n", (LPCWSTR)strMessage);
+             fflush(stdout);
+             // Isolate/Cancel rather than let it escape: an exception leaving a
