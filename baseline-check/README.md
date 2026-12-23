@@ -4,6 +4,8 @@ What the last Targetcore built on MFC did, recorded so that removing MFC can be 
 the C++ exports, the size of every exported class, and MsgexceptionLog files with Cyrillic text under
 a Russian and a US English thread locale. The flat C exports are in `.github/ci/abi-flat.manifest`.
 
+`out_of_memory.cpp` makes every allocation behind MsgexceptionLog and in a pump thread fail in turn.
+
 `run_baseline.ps1` says what it needs and how to run it. `solution-build.yml` runs it for Debug and
-Release on x64 and Win32. It uses two files from `tests/baseline` in Msgcore, whose README says when to
+Release on x64 and Win32. It uses three files from `tests` in Msgcore, whose README says when to
 record again.
