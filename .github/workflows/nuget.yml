@@ -16,13 +16,16 @@
 # =============================================================================
 # nuget -- build Ivyware.TargetCore from release tags and publish it to nuget.org.
 #
-# Started by hand only. It publishes with Trusted Publishing, so nuget.org needs a
+# Started by hand only. Without "publish" it builds and tests the package and keeps it
+# as an artifact, the tags may be branches, and Ivyware.Msgcore is packed here from
+# msgcore_tag: that is how to check a release before it is tagged. With "publish" it
+# goes to nuget.org, from tags only, with Trusted Publishing, so nuget.org needs a
 # policy for owner IvywareAU, repository Targetcore, workflow nuget.yml, and this
 # repository needs the secret NUGET_USER (the nuget.org profile name, not an email).
 #
-# Ivyware.Msgcore must already be on nuget.org at msgcore_version: the package pins
-# that exact version, and the test step installs it from there. A published version
-# can be unlisted but never deleted.
+# To publish, Ivyware.Msgcore must already be on nuget.org at msgcore_version: the
+# package pins that exact version, and the test step installs it from there. A
+# published version can be unlisted but never deleted.
 # =============================================================================
 name: nuget
 
@@ -30,28 +33,33 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Targetcore source tag, e.g. v3.18.0
+        description: Targetcore source tag, e.g. v4.0.0. A branch or SHA will do when not publishing
         required: true
         type: string
       version:
-        description: Package version, e.g. 3.18.0 or 3.18.0-preview.1
+        description: Package version, e.g. 4.0.0 or 4.0.0-preview.1
         required: true
         type: string
       msgcore_tag:
-        description: Msgcore source tag, e.g. v4.2.1
+        description: Msgcore source tag, e.g. v5.0.0. A branch or SHA will do when not publishing
         required: true
         type: string
       msgcore_version:
-        description: Msgcore package version already on nuget.org, e.g. 4.2.1
+        description: Msgcore package version, e.g. 5.0.0. To publish, it must be on nuget.org already
         required: true
         type: string
+      publish:
+        description: Publish to nuget.org. A published version can never be deleted
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   publish:
-    name: Build, test and publish
+    name: Build and test${{ inputs.publish && ', then publish' || '' }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 90
     permissions:
@@ -70,7 +78,7 @@ jobs:
         run: |
           foreach ($p in @($env:TAG, $env:VERSION), @($env:MSGCORE_TAG, $env:MSGCORE_VERSION)) {
             if ($p[1] -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "'$($p[1])' is not a package version" }
-            if ($p[0] -ne "v$(($p[1] -split '-')[0])") { throw "tag $($p[0]) does not match version $($p[1])" }
+            if ('${{ inputs.publish }}' -eq 'true' -and $p[0] -ne "v$(($p[1] -split '-')[0])") { throw "tag $($p[0]) does not match version $($p[1])" }
           }
 
       # The package scripts come from the branch the workflow was started on; the
@@ -82,13 +90,13 @@ jobs:
       - name: Check out the tagged Targetcore
         uses: actions/checkout@v5
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || inputs.tag }}
           path: src/Targetcore
       - name: Check out the tagged Msgcore
         uses: actions/checkout@v5
         with:
           repository: IvywareAU/Msgcore
-          ref: refs/tags/${{ inputs.msgcore_tag }}
+          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.msgcore_tag) || inputs.msgcore_tag }}
           token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
           path: src/Msgcore
 
@@ -120,20 +128,43 @@ jobs:
           dotnet pack pack.csproj --no-build "-p:PkgVersion=$env:VERSION" "-p:MsgcoreVersion=$env:MSGCORE_VERSION" -o "$env:GITHUB_WORKSPACE\feed"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      # Msgcore comes from nuget.org here, so this also proves the pinned version is there.
-      - name: Install the package in a new project and run it
+      # From nuget.org when publishing, which also proves the pinned version is there.
+      - name: Fetch the Msgcore package
+        if: inputs.publish
         run: |
           Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/ivyware.msgcore/$env:MSGCORE_VERSION/ivyware.msgcore.$env:MSGCORE_VERSION.nupkg".ToLowerInvariant() -OutFile "feed\Ivyware.Msgcore.$env:MSGCORE_VERSION.nupkg"
+
+      - name: Pack Msgcore from its source
+        if: ${{ !inputs.publish }}
+        working-directory: src/Msgcore/tools/nuget
+        run: |
+          ./stage.ps1 -Repo "$env:GITHUB_WORKSPACE\src\Msgcore"
+          dotnet restore pack.csproj
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet pack pack.csproj --no-build "-p:PkgVersion=$env:MSGCORE_VERSION" -o "$env:GITHUB_WORKSPACE\feed"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Install the package in a new project and run it
+        run: |
           ./pack/tools/nuget/test.ps1 -Version $env:VERSION -MsgcoreVersion $env:MSGCORE_VERSION -Feed "$env:GITHUB_WORKSPACE\feed" -Work "$env:RUNNER_TEMP\smoketest"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-package
+          path: feed/Ivyware.TargetCore.*.nupkg
+          if-no-files-found: error
 
       # The key lasts one hour, so it is requested last.
       - name: NuGet login
+        if: inputs.publish
         uses: NuGet/login@v1
         id: login
         with:
           user: ${{ secrets.NUGET_USER }}
 
       - name: Push
+        if: inputs.publish
         env:
           KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
