@@ -66,13 +66,13 @@
 #define P2P_LOG_PATHSEP L"/"
 #endif
 
-CString      g_csDebugLogFolder;
+P2PString      g_csDebugLogFolder;
 BOOL         g_bVMSevents_TRACE  = TRUE;
 BOOL         g_bVMSevents_MEMORY = TRUE;
 //extern list<BookMarkItem *> g_listBKItem;
-CString      g_csLocalUserFolder;
-CString      g_strDebuglogFilePrefix;
-//CString      g_strRollover;
+P2PString      g_csLocalUserFolder;
+P2PString      g_strDebuglogFilePrefix;
+//P2PString      g_strRollover;
 //extern IniFile g_initFile;	
 BOOL         g_bLogEnd = FALSE;
 //int          g_nDebuglogFD      = -1;
@@ -103,11 +103,27 @@ typedef struct
 {
     UINT           nTraceID;           // Sink identification code
 
-	CStringA     strTraceTag;
+	P2PStringA     strTraceTag;
 	int            nRefcount;
 } VMSeventrace;
 const  int VMSeventrace_MAX = 32;      // Maximum number of trace types
 static VMSeventrace s_aVMSeventrace[VMSeventrace_MAX+1];
+
+//
+//  Local time, for the file name and for each entry
+//
+static std::tm
+MsgexceptionLog_LocalTime ( )
+{
+    std::tm           tmNow = {};
+    const std::time_t tNow  = std::time ( 0 );
+#ifdef _WIN32
+    ::localtime_s ( &tmNow, &tNow );
+#else
+    ::localtime_r ( &tNow, &tmNow );
+#endif
+    return tmNow;
+}
 
 ///////////////////////////////////////////////////////////////////////
 //  Constructors and destructor
@@ -156,8 +172,7 @@ MsgexceptionLog::Startup ( )
     CoTaskMemFree(pwszPathname);
 
     // MsgexceptionLog file open
-    m_dtStartup = COleDateTime::GetCurrentTime();
-    LogfileOpen ( m_dtStartup );
+    LogfileOpen ( MsgexceptionLog_LocalTime() );
 
     // Register for P2Pevent's
     P2Pevent::Register4P2Pevents ( 9999, &MsgexceptionLog::MsgexceptionCB
@@ -190,15 +205,14 @@ MsgexceptionLog::Shutdown ( )
 //  Parameters:  LPCTSTR lpszDataFileName
 //               Folder/file path to be appended to FOLDERID_LocalAppData
 //
-//  Returns:     CString
+//  Returns:     P2PString
 //               Constructed FOLDERID_LocalAppData file path
-CString
+P2PString
 MsgexceptionLog_LocalAppDataFilePath( LPCTSTR lpszDataFileName )
 {
-    USES_CONVERSION;
     WCHAR *pwszPathname;
     SHGetKnownFolderPath ( FOLDERID_LocalAppData, 0, NULL, &pwszPathname);
-    CString strLocalAppDataFile(pwszPathname);
+    P2PString strLocalAppDataFile(pwszPathname);
     CoTaskMemFree(pwszPathname);
     strLocalAppDataFile += P2P_LOG_PATHSEP;
     strLocalAppDataFile += lpszDataFileName;
@@ -211,23 +225,23 @@ MsgexceptionLog_LocalAppDataFilePath( LPCTSTR lpszDataFileName )
 //  Parameters:  lpszFilenamePrefix
 //               Debuglog filename prefix "FreedomServer32", "FreedomClient64"
 //
-//               CTime dtCurrentTime
+//               const std::tm& tmCurrentTime
 //               Current VMSevents time
 //
 //  Result:      BOOL
 //               Success code
 BOOL
-MsgexceptionLog::LogfileOpen ( COleDateTime &dtCurrentTime )
+MsgexceptionLog::LogfileOpen ( const std::tm& tmCurrentTime )
 {
     // Full "MsgexceptionLog" file path
-	  m_dtStartup = dtCurrentTime;
+	  m_tmStartup = tmCurrentTime;
     m_strDestinPath.Format ( L"%s" P2P_LOG_PATHSEP L"%s" P2P_LOG_PATHSEP L"Logs" P2P_LOG_PATHSEP L"%s_%04d%02d%02d_%02d%02d%02d.txt"
 		            , (LPCWSTR)m_strLocalAppDataFolder
                 , (LPCWSTR)m_strLogfilePrefix, (LPCWSTR)m_strLogfilePrefix
-			          , m_dtStartup.GetYear(), m_dtStartup.GetMonth(), m_dtStartup.GetDay() 
-		            , m_dtStartup.GetHour(), m_dtStartup.GetMinute(), m_dtStartup.GetSecond() );
+			          , m_tmStartup.tm_year + 1900, m_tmStartup.tm_mon + 1, m_tmStartup.tm_mday
+		            , m_tmStartup.tm_hour, m_tmStartup.tm_min, m_tmStartup.tm_sec );
     // Open
-    CStringA strMsgexceptionLog = CStringA(m_strDestinPath);
+    P2PStringA strMsgexceptionLog = P2PStringA(m_strDestinPath);
     m_fdExceptionLog = _open ( strMsgexceptionLog
                              , _O_CREAT |_O_APPEND| _O_BINARY | _O_WRONLY, _S_IREAD | _S_IWRITE );
 	  if( m_fdExceptionLog <= -1 )
@@ -260,13 +274,13 @@ MsgexceptionLog::LogfileClose ( ) noexcept
 //               Sub-record number in logging sequence
 //                 0.. First record in sequence
 //
-//               CString& strMessage
+//               const P2PString& strMessage
 //               Message to be logged
 //
 //  Return:      int
 //               
 int
-MsgexceptionLog::LogfileWrite ( int nSubrecord, CString& strMessage )
+MsgexceptionLog::LogfileWrite ( int nSubrecord, const P2PString& strMessage )
 {
 	  // Variable argument lists can be problematic
 	  // NOTES: CSingleLock exception safe, Unlock() called in destructor.
@@ -274,25 +288,26 @@ MsgexceptionLog::LogfileWrite ( int nSubrecord, CString& strMessage )
 	  {
 	    int    iSize = 0;
 	    char  szMessage[2048];
-      COleDateTime dtDebuglog = COleDateTime::GetCurrentTime();
+      const std::tm tmDebuglog = MsgexceptionLog_LocalTime();
       char cDebuglogType   = 'L';
-      CString strThreadTag = L"Main";
+      P2PString strThreadTag = L"Main";
 
 	    // Message prefix preparation
       if ( nSubrecord <= 0 ) {
 	      iSize = _snprintf_s ( szMessage, sizeof(szMessage), _TRUNCATE
 	                          , "%02i:%02i:%02i[%12s]%c "
-		                        , dtDebuglog.GetHour(), dtDebuglog.GetMinute(), dtDebuglog.GetSecond()
-						  , (LPCSTR)CStringA(strThreadTag), cDebuglogType );
+		                        , tmDebuglog.tm_hour, tmDebuglog.tm_min, tmDebuglog.tm_sec
+						  , (LPCSTR)P2PStringA(strThreadTag), cDebuglogType );
       } else {
 	      iSize = _snprintf_s ( szMessage, sizeof(szMessage), _TRUNCATE
                             , "%24s", " " );
       }
 
 	    // Append actual message
-      CStringA strMessageA = CStringA(strMessage);
+      P2PStringA strMessageA = P2PStringA(strMessage);
       LPCSTR pszMessage = (LPCSTR)strMessageA;
-      int iMsgsize = strMessage.GetLength();
+      // NOTES: Its own length. In UTF-8 it is longer than the wide text
+      int iMsgsize = strMessageA.GetLength();
 	    iMsgsize = min ( iMsgsize, (int)sizeof(szMessage)-iSize-2 );
 	    if ( pszMessage && iSize > 0 )
 	    {
@@ -315,7 +330,7 @@ MsgexceptionLog::LogfileWrite ( int nSubrecord, CString& strMessage )
 	    szMessage[iSize]   = 0;
 	    if ( m_fdExceptionLog >= 0 )
 	    {
-	      LogfileRollover(dtDebuglog);
+	      LogfileRollover(tmDebuglog);
 	      m_nLogentries++;
 	     _write ( m_fdExceptionLog, szMessage, iSize );
 	    }
@@ -338,7 +353,7 @@ MsgexceptionLog::LogfileWrite ( int nSubrecord, CString& strMessage )
 }
 
 BOOL
-MsgexceptionLog::LogfileRollover ( COleDateTime& dtCurrent )
+MsgexceptionLog::LogfileRollover ( const std::tm& tmCurrent )
 {
 	  // Precautions against recursion
 	  // NOTES: Issues with rollovers withing rollovers
@@ -350,10 +365,10 @@ MsgexceptionLog::LogfileRollover ( COleDateTime& dtCurrent )
     	// Day or logged entries rollover
 		  // NOTES: Debug option tests an houly rollover
 #ifdef _DEBUG
-	    if ( m_dtStartup.GetHour() != dtCurrent.GetHour() ||
+	    if ( m_tmStartup.tm_hour != tmCurrent.tm_hour ||
 	         m_nLogentries >= MAX_DEBUGLOG_ENTRIES            )
 #else
-	    if ( m_dtStartup.GetDay() != dtCurrent.GetDay() ||
+	    if ( m_tmStartup.tm_mday != tmCurrent.tm_mday ||
 	         m_nLogentries >= MAX_DEBUGLOG_ENTRIES          )
 #endif
 	    {
@@ -367,7 +382,7 @@ MsgexceptionLog::LogfileRollover ( COleDateTime& dtCurrent )
 
 	      // Date changed
 	      LogfileClose();
-	      if ( !LogfileOpen(dtCurrent) )
+	      if ( !LogfileOpen(tmCurrent) )
 	      {
 	        ASSERT(0);
 		      return FALSE;
@@ -428,7 +443,7 @@ MsgexceptionLog::SetFirstentryPrefix ( LPCWSTR lpszFormatTag, ... )
 	      char szMessage[2048] = {0};
 		    int   iSize = 0;
 	      va_start ( vaArgs, lpszFormatTag ); 
-	      iSize = vsprintf_s ( szMessage, sizeof(szMessage)-128, (LPCSTR)CStringA(lpszFormatTag), vaArgs );
+	      iSize = vsprintf_s ( szMessage, sizeof(szMessage)-128, (LPCSTR)P2PStringA(lpszFormatTag), vaArgs );
 	      va_end   ( vaArgs );
         m_strFirstentryPrefix += szMessage;
 		    m_strRollover         += szMessage;
@@ -459,15 +474,15 @@ MsgexceptionLog::Breakpoint ( LPCWSTR lpBreakpointMsg )
 	    int    iSize = 0;
 	    char  szMessage[2048], szSpacer[80];
       memset ( szSpacer, '=', sizeof(szSpacer)-1 ); szSpacer[sizeof(szSpacer)-1] = 0;
-      COleDateTime dtDebuglog = COleDateTime::GetCurrentTime();
+      const std::tm tmDebuglog = MsgexceptionLog_LocalTime();
       char cDebuglogType   = 'B';
-      CString strThreadTag = L"Main";
+      P2PString strThreadTag = L"Main";
 
 	    // Message prefix preparation
 	    iSize = _snprintf_s ( szMessage, sizeof(szMessage), _TRUNCATE
 	                        , "%02i:%02i:%02i[%12s]%c %50s"
-		                      , dtDebuglog.GetHour(), dtDebuglog.GetMinute(), dtDebuglog.GetSecond()
-				  , (LPCSTR)CStringA(strThreadTag), cDebuglogType, szSpacer );
+		                      , tmDebuglog.tm_hour, tmDebuglog.tm_min, tmDebuglog.tm_sec
+				  , (LPCSTR)P2PStringA(strThreadTag), cDebuglogType, szSpacer );
 
 	    // Tidy up trailing delimiters
 	    // NOTES: Check for DebuglogFile rollover immediately before write only
@@ -478,7 +493,7 @@ MsgexceptionLog::Breakpoint ( LPCWSTR lpBreakpointMsg )
 	    szMessage[iSize]   = 0;
 	    if ( m_fdExceptionLog >= 0 )
 	    {
-	      LogfileRollover(dtDebuglog);
+	      LogfileRollover(tmDebuglog);
 	      m_nLogentries++;
 	     _write ( m_fdExceptionLog, szMessage, iSize );
 	    }
@@ -505,28 +520,28 @@ MsgexceptionLog::Breakpoint ( LPCWSTR lpBreakpointMsg )
 
     // Attributes
     private:
-      CString           m_strLogfilePrefix;
-      CString           m_strFirstentryPrefix;
+      P2PString           m_strLogfilePrefix;
+      P2PString           m_strFirstentryPrefix;
 };*/
 
 
 //
 //  Replace tabs with spaces within string
 //
-//  Parameters:  const CString& oCString
+//  Parameters:  const P2PString& strText
 //               String in which tabs are to be replaced
 //
 //               UINT nTabSize
 //               Tab size
 //
-//  Returns:     CString
+//  Returns:     P2PString
 //               Resultant string
 //
-static CString
-CString_ReplaceTabs ( const CString& oCString, UINT uiTabSize )
+static P2PString
+P2PString_ReplaceTabs ( const P2PString& strText, UINT uiTabSize )
 {
-    CString  strString;
-    LPCTSTR lpszString = oCString;
+    P2PString  strString;
+    LPCTSTR lpszString = strText;
     int      k = 0;
     while ( *lpszString )
     {
@@ -576,8 +591,8 @@ MsgexceptionLog::LogfileP2PeventCB ( P2Pevent *pP2Pevent )
     // Manage 
 
     // Header
-    CString strSummary;
-    CString strP2Peventype  = pP2Pevent -> GetClassText ( );
+    P2PString strSummary;
+    P2PString strP2Peventype  = pP2Pevent -> GetClassText ( );
             strP2Peventype += L":\t";
     //m_wndP2PeventsLog.AddString ( strSummary );
     //hItemHeader = m_pP2PeventTreeCtrl -> InsertItem ( strSummary, TVI_ROOT, TVI_LAST );
@@ -585,12 +600,12 @@ MsgexceptionLog::LogfileP2PeventCB ( P2Pevent *pP2Pevent )
     // Module
     if ( _tcslen(pP2Pevent->GetModule()) > 0 )
     {
-      //CString strModule( L"Module: ");
+      //P2PString strModule( L"Module: ");
       strSummary  = strP2Peventype;
       //strSummary += L":\t";
       strSummary += pP2Pevent->GetModule();
     }
-    strSummary = CString_ReplaceTabs ( strSummary, 7 );
+    strSummary = P2PString_ReplaceTabs ( strSummary, 7 );
     if ( !strSummary.IsEmpty() ) {
       nSubrecord = LogfileWrite ( nSubrecord, strSummary );
       //m_wndP2PeventsLog.AddString ( strSummary );
@@ -600,14 +615,14 @@ MsgexceptionLog::LogfileP2PeventCB ( P2Pevent *pP2Pevent )
     // Message
     if ( pP2Pevent->Exists(TEvent__Dsc) )
     {
-      CString strMessage  = strP2Peventype;
+      P2PString strMessage  = strP2Peventype;
       P3PmsgList& oList = dynamic_cast<P3PmsgList&>((*pP2Pevent)[TEvent__Dsc]);
       VBLaddr aEntry = oList.GetHeadPos();
       while ( aEntry )
       {
         P3PmsgData& oEntry = oList.GetNext ( aEntry );
         strMessage += oEntry.c_wstr();
-        strMessage  = CString_ReplaceTabs ( strMessage, 7 );
+        strMessage  = P2PString_ReplaceTabs ( strMessage, 7 );
         nSubrecord  = LogfileWrite ( nSubrecord, strMessage);
         //m_wndP2PeventsLog.AddString ( strMessage );
         strP2Peventype = L"";
@@ -618,12 +633,12 @@ MsgexceptionLog::LogfileP2PeventCB ( P2Pevent *pP2Pevent )
     // HRESULT
     if ( pP2Pevent->GetHRESULT() != 0 )
     {
-      CString strHRESULT = strP2Peventype;
+      P2PString strHRESULT = strP2Peventype;
       strHRESULT.Format ( L"HRESULT: [%i] ", pP2Pevent->GetHRESULT() );
       strHRESULT = strP2Peventype + strHRESULT;
       //strHRESULT += pP2Pevent->GetHRESULText();
       //strHRESULT  = strP2Peventype + strHRESULT;
-      strHRESULT = CString_ReplaceTabs ( strHRESULT, 7 );
+      strHRESULT = P2PString_ReplaceTabs ( strHRESULT, 7 );
       nSubrecord = LogfileWrite ( nSubrecord, strHRESULT );
       //m_wndP2PeventsLog.AddString ( strHRESULT );
       strP2Peventype = L"";
@@ -632,14 +647,14 @@ MsgexceptionLog::LogfileP2PeventCB ( P2Pevent *pP2Pevent )
     // Advice
     if ( pP2Pevent->Exists(TEvent__Adv) )
     {
-      CString strAdvice  = L"\tAdvice: ";
+      P2PString strAdvice  = L"\tAdvice: ";
       P3PmsgList& oList = dynamic_cast<P3PmsgList&>((*pP2Pevent)[TEvent__Adv]);
       VBLaddr aEntry = oList.GetHeadPos();
       while ( aEntry )
       {
         P3PmsgData& oEntry = oList.GetNext ( aEntry );
         strAdvice += oEntry.c_wstr();
-        strAdvice  = CString_ReplaceTabs ( strAdvice, 7 );
+        strAdvice  = P2PString_ReplaceTabs ( strAdvice, 7 );
         nSubrecord = LogfileWrite ( nSubrecord, strAdvice );
         //m_wndP2PeventsLog.AddString ( strAdvice );
         strAdvice  = L"";

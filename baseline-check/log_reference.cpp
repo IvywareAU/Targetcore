@@ -19,10 +19,10 @@
 //
 //      log_reference <output folder> [<reference folder>]
 //
-//  NOTES: The log is narrow text. CStringA converts it with the code page of
+//  NOTES: The log is narrow text. It is converted with the code page of
 //         the THREAD's locale, so the same Cyrillic message is readable under a
-//         Russian locale and "?" under US English. Whatever replaces CString
-//         has to write the same two files
+//         Russian locale and "?" under US English. 3.18.0 did it with CString,
+//         and P2PString has to write the same two files
 //       : MsgexceptionLog names its file after the local AppData folder and the
 //         current second, and does not create the folder. This does, under a
 //         name of its own, and copies the file out

@@ -168,14 +168,14 @@ class Targetcore_EXT P2PeerConPipe : public P2PeerCon
 
     // Attributes
     protected:
-      CString  m_sPipename;
+      P2PString  m_sPipename;
 
       // What the NEXT pipe this object creates will ask for, and the
       // descriptor P2PeerConPipeAccess_Descriptor uses.  A SETTING, and
       // copied by AcceptSpawn onto the re-armed service so that the second
       // instance of a pipe is the same pipe as the first
       P2PeerConPipeAccess_e m_ePipeAccess;
-      CString               m_sPipeSddl;
+      P2PString               m_sPipeSddl;
 
       // What the pipe this object HOLDS was actually made with.  True only
       // where the kernel is keeping the promise: a CreateNamedPipe that

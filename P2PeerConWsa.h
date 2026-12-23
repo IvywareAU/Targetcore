@@ -310,7 +310,7 @@ class Targetcore_EXT P2PeerConWsa : public P2PeerCon
         GetListenScope     ( ) const { return m_eListenScope; }
       // The address P2PeerConScope_Address was given.  Empty for the other two
       // scopes, which name their address rather than carry one
-      const CString&
+      const P2PString&
         GetListenAddress   ( ) const { return m_sListenAddress; }
 
       //  P2PeerConTrust_Local when the KERNEL says this link cannot leave the
@@ -427,7 +427,7 @@ class Targetcore_EXT P2PeerConWsa : public P2PeerCon
       SOCKET         m_oSocket;
       SOCKET         m_oSocketAccept;
 
-      CString        m_sIPaddress;
+      P2PString        m_sIPaddress;
       short          m_nIPort;
       int            m_xBacklog;
 
@@ -439,7 +439,7 @@ class Targetcore_EXT P2PeerConWsa : public P2PeerCon
       // P2PeerConScope_Address and is cleared by every other scope, so the two
       // cannot disagree about what is bound
       P2PeerConScope_e m_eListenScope;
-      CString          m_sListenAddress;
+      P2PString          m_sListenAddress;
       // The accept allow-list.  Held on the SERVICE and NOT inherited by an
       // accepted child, for the reason the accept caps are not: a child
       // accepts nothing, and a policy on it would govern nothing

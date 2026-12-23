@@ -30,7 +30,7 @@ typedef const T_ADDR * LPCTADDR;       // P2PmsgHub address string
 typedef const T_ADDR * P2PaddrSTR;     // P2PmsgHub address string
 typedef const T_ADDR * P2PaddrTemplateSTR;
 typedef const T_ADDR * P2PadomSTR;     // P2Peer domain string
-typedef CString        CStringADDR;    // Compatible CStringA or CStringW
+typedef P2PString      CStringADDR;    // Address text, keep synchronised with T_ADDR
 typedef DWORD          P2PmsgHubID;    // P2PmsgHub identification
 typedef DWORD          P2PumpID;       // Pump  identification
 typedef DWORD_PTR      P2PconID;       // P2PeerCon identification
@@ -301,7 +301,7 @@ class Targetcore_EXT P2Paddr
     //        raced whenever a single P2Paddr was read from two threads. The name
     //        now goes to a per-thread ring in P2Peer.cpp - see P2PaddrNameSlot.
     private:
-      CString  m_strP2Paddr;
+      P2PString  m_strP2Paddr;
 };
 typedef const P2Paddr CP2Paddress;
 #define       strP2PaddrNULL L"\0"
@@ -410,7 +410,7 @@ typedef const P2Padomain CP2Padomain;
 
     // Attributes
     private:
-      CString  m_sP2PaddrTemplate;
+      P2PString  m_sP2PaddrTemplate;
 };
 typedef const P2PaddrTemplate CP2PaddrTemplate ;*/
 

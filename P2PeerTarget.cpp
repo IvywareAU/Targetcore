@@ -1524,7 +1524,7 @@ StampReportOrigin ( P2PeerMsg *pReport, P2PeerTarget *pThis )
       // hands back a slot in a rotating thread-local ring, and SetSource()
       // makes further accessor calls before it consumes the argument - the
       // mistake this file records at RouteP2PeerMsg and WrappedResponseFactory
-      const CString strHub = pThis -> GetP2PaddrHub ( ) . c_wstr ( );
+      const P2PString strHub = pThis -> GetP2PaddrHub ( ) . c_wstr ( );
       if ( strHub.IsEmpty ( ) )
         return;
       pReport -> SetSource ( (P2PaddrSTR)strHub );

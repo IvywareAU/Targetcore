@@ -187,12 +187,12 @@ typedef struct
     //  A P2Pmsg is QUEUED and dispatched on another thread, so a pointer
     //  stored here outlives whatever produced it. Both suppliers are unsafe:
     //  P2PeerExpump::PostP2PeerCon passed a LOCAL P2Paddr (destroyed at its
-    //  return, while the queue entry still pointed into its CString), and
+    //  return, while the queue entry still pointed into its P2PString), and
     //  GetSource() below returns c_wstr(), which off Win32 is a slot in a
     //  16-slot THREAD-LOCAL ring belonging to the posting thread.
     //  Owning it makes every assignment a copy and ends the class of defect
     //  rather than the one instance ASan happened to catch.
-    CString     strP2Paddr;            // Identifies P2PeerCon object
+    P2PString     strP2Paddr;            // Identifies P2PeerCon object
                                        //   from which P2Pmsg originated
     P2Pmsg_t    nMsg;                  // Message identification
     P2PmsgCN    nCode;
@@ -218,7 +218,7 @@ P2Pmsg*
 P2PmsgFactory ( )
 {
     // Manufacture
-    //  new P2Pmsg() and NOT ZeroMemory: strP2Paddr is a CString now, and a
+    //  new P2Pmsg() and NOT ZeroMemory: strP2Paddr is a P2PString now, and a
     //  bulk wipe over a constructed std::wstring loses its heap pointer.
     //  Value-initialisation zeroes every POD member first and then runs the
     //  implicit default constructor, so the scalars keep the guarantee the
@@ -1176,7 +1176,7 @@ class P2PmsgSink
     public:
       CRITICAL_SECTION    m_oCSection;
       P2PmsgSinkID        m_nSinkID;        // Sink identification code
-      CString             m_strSinkname;
+      P2PString             m_strSinkname;
       P2PmsgSinkReg_list  m_oP2PmsgSinkReglist;
       //HWND           hWnd;               // Registered window, or
       //DWORD          nThreadID;          //            thread, or
@@ -2327,7 +2327,7 @@ P2PmsgExp_RHub ( LPCTSTR lpszSource, P2PmsgHubID nHubID )
     lpszSource = lpszSource;
     nHubID     = nHubID;
     // Register P2PmsgHubID for nominated P2PmsgExplorer
-    /*CString strSource = lpszSource;
+    /*P2PString strSource = lpszSource;
     POSITION pos = s_ThreadID_P2PmsgHub.GetStartPosition();
     while ( pos )
     {
@@ -2338,7 +2338,7 @@ P2PmsgExp_RHub ( LPCTSTR lpszSource, P2PmsgHubID nHubID )
              nHubID != nMapID    ) ||
           !pHubMgr                    )
         continue;
-      CString strIgnore;
+      P2PString strIgnore;
       if ( !pHubMgr->m_oCMapExpHub.Lookup(strSource,strIgnore) )
         pHubMgr -> m_oCMapExpHub.SetAt ( strSource, strSource );
     }*/
@@ -2364,8 +2364,8 @@ NotifyP2PmsgExp_Hub ( P2PmsgHubMgr *pHubMgr, LPCTADDR lpszDestin )
       char szHostname[128];
       if ( !gethostname ( szHostname, sizeof(szHostname) ) )
       {
-        USES_CONVERSION;
-        P3PmsgField_SERIALISE ( oItemHub, L"Machine", A2W(szHostname), bDsc
+        const P2PString strMachine ( szHostname );
+        P3PmsgField_SERIALISE ( oItemHub, L"Machine", (LPCWSTR)strMachine, bDsc
                               , L"Name of machine on which Hub is running" );
       }
       // Firstly fetch name of executable
@@ -2421,7 +2421,7 @@ QueryP2PmsgExp_Hub ( LPCTADDR lpszDestin, BOOL bRegister )
 P2PmsgExp_DHub ( LPCTSTR lpszSource, P2PmsgHubID nHubID )
 {
     // Deregister P2PmsgHubID for nominated P2PmsgExplorer
-    CString strSource = lpszSource;
+    P2PString strSource = lpszSource;
     POSITION pos = s_ThreadID_P2PmsgHub.GetStartPosition();
     while ( pos )
     {
@@ -2490,7 +2490,6 @@ static void
 NotifyP2PmsgExp_Pmp ( P2PmsgHubMgr *pHubMgr, P2PmsgPump *pP2PmsgPump
                     , LPCTADDR lpszDestin, BOOL bVerbose )
 {
-    USES_CONVERSION;
     // Notification message creation
     P2PeerMsgSP spMsg = new P2PeerMsg ( MSG_P2PexpPmp );
     if ( lpszDestin             &&
@@ -2551,7 +2550,7 @@ NotifyP2PmsgExp_Con ( P2PmsgHubMgr *pHubMgr, P2PeerCon *pCon
     if ( lpszDestin             &&
          wcslen(lpszDestin) > 0    )
       spMsg -> SetDestin ( lpszDestin );
-    CString strConame = pCon->GetP2Paddress().c_name();
+    P2PString strConame = pCon->GetP2Paddress().c_name();
 
     // Serialise
     P3PmsgItem& oNode     = spMsg -> r_item ( VBLockBSTR_MSG, true );
@@ -6027,7 +6026,7 @@ DispatchP2PeerCon ( P2PeerTarget *pTarget
         //  code, which is free to call as many accessors as it likes before
         //  reading it.  (P2PeerHub::RouteP2PeerMsg is what that looks like
         //  when it goes wrong.)
-        CString     strThatP2Paddr  = pMsg -> GetSource();
+        P2PString     strThatP2Paddr  = pMsg -> GetSource();
         P2PaddrSTR  pThatP2PaddrSTR = strThatP2Paddr;
         P2Psize_t   iDataSize     = pMsg -> DataSize();
         void       *pData         = iDataSize ? pMsg->Data() : 0;
@@ -6068,8 +6067,8 @@ DispatchP2PeerCon ( P2PeerTarget *pTarget
         //  COPIES, for the reason given under P2PSig_ConLogin above - and
         //  here TWO are live at once, which is precisely the shape that made
         //  a single shared scratch buffer alias them together.
-        CString     strThisP2Paddr  = pMsg->GetDestin();
-        CString     strThatP2Paddr  = pMsg->GetSource();
+        P2PString     strThisP2Paddr  = pMsg->GetDestin();
+        P2PString     strThatP2Paddr  = pMsg->GetSource();
         P2PaddrSTR  pThisP2PaddrSTR = strThisP2Paddr;
         P2PaddrSTR  pThatP2PaddrSTR = strThatP2Paddr;
         int        iDataSize     = pMsg -> DataSize();

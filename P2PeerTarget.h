@@ -257,7 +257,7 @@ class Targetcore_EXT P2PeerTarget
 
     // Attributes
     public:
-      CString          m_csTargetName;
+      P2PString          m_csTargetName;
       DWORD_PTR        m_dwAddrTag{0};
       P2PeerTarget    *m_pTargetParent{nullptr};
       P2PeerTarget    *m_pTargetChildHi{nullptr};

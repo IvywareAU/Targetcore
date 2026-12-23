@@ -50,5 +50,5 @@ class SafeSOCKET
 
 //
 //  WS extensions
-Targetcore_EXT CString
+Targetcore_EXT P2PString
 WSA_GetHostName ( );

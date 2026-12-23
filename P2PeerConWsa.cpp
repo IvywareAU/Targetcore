@@ -132,8 +132,8 @@ struct P2PeerConWsaSourceFilter
 //
 //  Description: Splits "address[/bits]" into its two halves
 //
-//               NOTES: Works on a plain char buffer and NOT on CStringA, which
-//                      is why it exists.  The Linux shim's CStringA carries
+//               NOTES: Works on a plain char buffer and NOT on P2PStringA, which
+//                      is why it exists.  P2PStringA carries
 //                      construction, GetString(), GetLength() and IsEmpty() and
 //                      nothing else - no Find(), Mid(), Left(), Trim() or
 //                      operator[] - so a parser written against those compiles
@@ -170,7 +170,7 @@ SplitP2PeerConPrefix ( LPCTSTR lpszPrefix, char *szAddr, size_t cchAddr
     //  Narrowed once, here, and read as bytes from this point on.  An address
     //  is ASCII by construction, so the conversion cannot lose anything a
     //  prefix could legitimately contain
-    const CStringA csPrefix ( lpszPrefix );
+    const P2PStringA csPrefix ( lpszPrefix );
     const char    *pszText = (LPCSTR)csPrefix;
     if ( pszText == 0 )
       return false;
@@ -340,9 +340,9 @@ ClientFamilyForAddress ( LPCTSTR lpszIPaddress )
 {
     if ( lpszIPaddress == 0 )
       return P2PeerConFamily_IPv4;
-    //  std::string for the search: the Linux CStringA shim carries the
+    //  std::string for the search: P2PStringA carries the
     //  conversions and not Find()/Left()
-    const CStringA    csAddr ( lpszIPaddress );
+    const P2PStringA    csAddr ( lpszIPaddress );
     std::string       sAddr  ( (LPCSTR)csAddr );
     const size_t      nZone = sAddr.find ( '%' );
     if ( nZone != std::string::npos && nZone > 0 )
@@ -383,7 +383,7 @@ ParseP2PeerConPrefix ( LPCTSTR lpszPrefix, int &rnFamily
     //  Narrowed once to decide the family, then split against that family's
     //  width.  Two conversions of the same short string is not worth an
     //  out-parameter to avoid
-    const CStringA csFamily ( lpszPrefix );
+    const P2PStringA csFamily ( lpszPrefix );
     const char    *pszText = (LPCSTR)csFamily;
     if ( pszText == 0 )
       return false;
@@ -2151,7 +2151,7 @@ P2PeerConWsa::Connect ( )
       //        P2PeerConFamily_Dual that can be either - so the socket cannot
       //        be created until the answer is in.  Resolving first costs
       //        nothing: it touches no socket and needs none
-      CStringA csIpAddress = m_sIPaddress.GetString();
+      P2PStringA csIpAddress = m_sIPaddress.GetString();
       if ( csIpAddress.IsEmpty() )
       {
         char szIpAddress[512];
@@ -2182,7 +2182,7 @@ P2PeerConWsa::Connect ( )
       const int        nAiFamily =
         ( m_eFamily == P2PeerConFamily_Dual ) ? AF_UNSPEC : SocketFamily ( );
 
-      const CString csResolved ( csIpAddress );
+      const P2PString csResolved ( csIpAddress );
       const int     nResolved = ResolveP2PeerConHost ( (LPCSTR)csIpAddress
                                                      , m_nIPort, nAiFamily
                                                      , oSockaddr, nSockaddr );

@@ -291,10 +291,10 @@ P2Paddr::operator = ( LPCTADDR strP2Paddr )
 P2Paddr::operator LPCTADDR ( ) const
 {
     // NB: cast both branches to LPCTADDR so the ?: does NOT materialise a
-    // temporary CString (whose buffer would be returned then destroyed).
-    // MFC CString is ref-counted so the old form happened to work on Windows;
-    // std::wstring (Linux CString shim) is not COW, so it returned a pointer
-    // into a freed heap block. Behaviour is identical on Windows.
+    // temporary P2PString, whose buffer would be returned then destroyed.
+    // MFC's CString shared its buffer between copies, so there the old form
+    // happened to work. P2PString copies the text, so the pointer returned
+    // would be into a freed heap block.
     return m_strP2Paddr.GetLength()>0 ? (LPCTADDR)m_strP2Paddr : _T("\0");
 }
 bool
@@ -408,7 +408,7 @@ P2Paddr::IsRable ( LPCTADDR strP2PaddrDestin ) const
 //         to build it in the object's own m_strHubname through a const_cast,
 //         which is a DATA RACE the moment one P2Paddr is read by two threads:
 //         the build clears the string and appends one character at a time, so
-//         a concurrent reader sees a half-built name, and CString's reallocation
+//         a concurrent reader sees a half-built name, and the string's reallocation
 //         can free the buffer the reader is holding.  That is not hypothetical
 //         here - GetP2PmsgHubName() (P2Pwin32.cpp) returns c_name() taken from
 //         the process-wide hub record, and every pump thread calls it.  The hub
@@ -425,8 +425,8 @@ P2Paddr::IsRable ( LPCTADDR strP2PaddrDestin ) const
 //       : Strictly better than what it replaces, which held exactly ONE result
 //         per object and shared it across all threads.
 //       : m_strHubname is gone from the class; nothing else read it.
-//       : The slots are std::basic_string, NOT CString, and that is measured
-//         rather than stylistic: a thread_local array of CString handed back a
+//       : The slots are std::basic_string. MFC's CString was measured here
+//         and did not work: a thread_local array of it handed back a
 //         DANGLING pointer on the very first case below - the slot written by
 //         one call was freed by the next, printing as garbage where "Leaf" had
 //         been. MFC's string data carries its own allocator/refcount state, and
@@ -493,10 +493,9 @@ P2Paddr::c_hopname ( int nLevel ) const
 //         address W:x.  Empty when there is no qualifier
 //       : Per-thread ring, with c_name()'s lifetime: valid until the next few
 //         calls on this thread
-//       : An index scan, as c_name() does, and not CString::Find - the Linux
-//         CString shim has no Find() (P2PeerConWsa.cpp:138)
+//       : An index scan, as c_name() does, and not P2PString::Find
 static int
-P2PaddrVNetColon ( const CString& str )
+P2PaddrVNetColon ( const P2PString& str )
 {
     for ( int i = 0; i < str.GetLength(); i++ )
       if ( str[i] == ':' )

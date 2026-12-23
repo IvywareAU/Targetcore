@@ -59,12 +59,12 @@ SafeSOCKET::Dereference()
 ///////////////////////////////////////////////////////////////////////
 //  WSA extensions
 
-CString
+P2PString
 WSA_GetHostName ( )
 {
     char szHostName[MAX_PATH];
     if ( gethostname(szHostName,ARRAYSIZE(szHostName)) )
       return _T("Error");
-    CString strHostName = szHostName;
+    P2PString strHostName = szHostName;
     return strHostName;
 }

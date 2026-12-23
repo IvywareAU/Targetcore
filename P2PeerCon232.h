@@ -101,7 +101,7 @@ class Targetcore_EXT P2PeerCon232 : public P2PeerCon
       HANDLE         m_hEventHub;
 
       short          m_nComPort;
-      CString        m_sFileCOM;
+      P2PString        m_sFileCOM;
       DWORD          m_dwCommEvent;   // WaitCommEvent() result mask; must
                                       //   outlive the pended accept wait
 };
