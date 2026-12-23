@@ -598,7 +598,6 @@ P2PeerCon::On_QueuedCompletionStatus ( DWORD dwError
     if ( hr == S_OK )
       hr = pOVERLAPPEDcon -> hr;
 ASSERT(pOVERLAPPEDcon->bQueued);
-ASSERT(AfxIsValidAddress(pOVERLAPPEDcon, sizeof(OVERLAPPEDcon)));
     // Recv
     // NOTES: Default implementation.
     if ( pOVERLAPPEDcon == m_pOVERLAPPEDrecv )
@@ -1400,7 +1399,7 @@ P2PeerCon::DropOVERLAPPED ( OVERLAPPEDcon *pOVERLAPPEDcon
                           , bool /*bNotify*/ )
 {
     // To be sure, to be sure
-ASSERT(AfxCheckMemory());
+ASSERT(_CrtCheckMemory());
     if ( pOVERLAPPEDcon == NULL )
       return 0;
 
@@ -1436,7 +1435,7 @@ ASSERT(AfxCheckMemory());
     if ( pOVERLAPPEDcon->dwBytesMax > 0 )
       delete [] pOVERLAPPEDcon->pBuffer;
     delete    pOVERLAPPEDcon;
-ASSERT(AfxCheckMemory());
+ASSERT(_CrtCheckMemory());
     return     nullptr;
 }
 
@@ -5647,7 +5646,7 @@ P2PeerCon::OnClose ( )
         spP2PeerMsg = GetP2PeerMsg();
 
 ASSERT(!spP2PeerMsg.IsEmpty());
-ASSERT(AfxCheckMemory());     // (was a Sleep(100)-bracketed heap-corruption probe;
+ASSERT(_CrtCheckMemory());    // (was a Sleep(100)-bracketed heap-corruption probe;
 spP2PeerMsg->AssertValid();   //  spP2PeerMsg holds a ref, so no async free window)
       // Implementation
       // NOTES: Deliver P2PeerMsg exception back to source

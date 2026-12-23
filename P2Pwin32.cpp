@@ -259,13 +259,6 @@ PumpVerifyOn ( )
 bool
 VerifyP2Pmsg ( P2Pmsg *pP2Pmsg )
 {
-    // Addressing
-    ASSERT ( !pP2Pmsg ||
-              AfxIsValidAddress(pP2Pmsg,sizeof(P2Pmsg),true) );
-    ASSERT ( !pP2Pmsg ||
-             !pP2Pmsg->pCon ||
-              AfxIsValidAddress(pP2Pmsg->pCon,sizeof(P2PeerCon),true) );
-
     // P2PeerMsg
     if ( pP2Pmsg       &&
          pP2Pmsg->pMsg    )

@@ -83,7 +83,7 @@ P2PeerMsgQue::Append ( P2PeerMsg *pMsg )
     P2PsafeCS oSafeCS = m_oCSectionQue;
 
     // Observe priority
-ASSERT(::AfxIsValidAddress(pMsg,sizeof(P2PeerMsg)));
+ASSERT(pMsg);
 //ASSERT(pMsg->Type());//DELETE-ME
     // NOTES: After the last entry, walking back from the tail, whose priority
     //        is not above pMsg's - at the head when there is none

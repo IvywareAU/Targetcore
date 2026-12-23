@@ -855,7 +855,7 @@ P2PeerMsg::ExceptionFactory ( P2Pevent *pEVT )
     // Tidy up and
     ASSERT(spMsg->Map_MatchName(P2Pmsg_Exception));//DELETE-ME
     ASSERT(spMsg->IsWrapped());//DELETE-ME
-    ASSERT(AfxCheckMemory());
+    ASSERT(_CrtCheckMemory());
     ASSERT(Map_MatchName( (*spMsg)[1].c_name()));
     return spMsg.Dereference();
 }
