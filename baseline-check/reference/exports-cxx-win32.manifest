@@ -345,7 +345,7 @@
 ?GetIFTrace@P2Peerio@@QAE_NXZ
 ?GetIFmask@P2Peerio@@QAEKXZ
 ?GetLinkPolicy@P2PeerHub@@QAE?AW4P2PeerLinkPolicy_e@@W4P2PeerConTrust_e@@@Z
-?GetListenAddress@P2PeerConWsa@@QBEABV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@XZ
+?GetListenAddress@P2PeerConWsa@@QBEABVP2PString@@XZ
 ?GetListenScope@P2PeerConWsa@@QBE?AW4P2PeerConScope_e@@XZ
 ?GetLoginDeadline@P2PeerCon@@QBE_JXZ
 ?GetMaxAccepted@P2PeerCon@@QBEJXZ
@@ -548,10 +548,10 @@
 ?LoadPublicKey@p2pcng@@YA?AW4IdResult@1@PBDAAVEcdsaP256@1@@Z
 ?LoadRevocationList@p2pcng@@YA?AW4IdResult@1@PBDP6AXPAXPBE_J@Z1@Z
 ?LogfileClose@MsgexceptionLog@@IAEHXZ
-?LogfileOpen@MsgexceptionLog@@IAEHAAVCOleDateTime@ATL@@@Z
+?LogfileOpen@MsgexceptionLog@@IAEHABUtm@@@Z
 ?LogfileP2PeventCB@MsgexceptionLog@@QAEXPAVP2Pevent@@@Z
-?LogfileRollover@MsgexceptionLog@@IAEHAAVCOleDateTime@ATL@@@Z
-?LogfileWrite@MsgexceptionLog@@IAEHHAAV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@@Z
+?LogfileRollover@MsgexceptionLog@@IAEHABUtm@@@Z
+?LogfileWrite@MsgexceptionLog@@IAEHHABVP2PString@@@Z
 ?Login@P2PeerCon@@UAEXPB_WPBXI@Z
 ?LoginAck@P2PeerCon@@UAEHABVP2Paddr@@PBXI@Z
 ?LoginSend@P2PeerCon@@IAEXPBXI@Z
@@ -979,11 +979,11 @@
 ?UnparkRecv@P2PeerioDmx@@QAE_NJ@Z
 ?UnwrapFactory@P2PeerMsg@@QAEPAV1@XZ
 ?VNetMountOut@P2PeerCon@@IAE_NPAVP2PeerMsg@@@Z
-?VNetWireDst@P2PeerCon@@IBE?AV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@PB_W@Z
-?VNetWireSrc@P2PeerCon@@IBE?AV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@PB_W@Z
+?VNetWireDst@P2PeerCon@@IBE?AVP2PString@@PB_W@Z
+?VNetWireSrc@P2PeerCon@@IBE?AVP2PString@@PB_W@Z
 ?Verify@EcdsaP256@p2pcng@@QAE_NPBEIQBE@Z
 ?VerifyRelay@P2PeerHub@@QAE?AW4AuthResult@p2pauth@@PB_W00PBXIPBEIPA_WIPAJ@Z
-?WSA_GetHostName@@YA?AV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@XZ
+?WSA_GetHostName@@YA?AVP2PString@@XZ
 ?WaitForP2Pmsg@@YAKK@Z
 ?WaiveEndToEndInProcess@P2PeerHub@@QAEX_N@Z
 ?WaivedBodyLeavesProcess@P2PeerCon@@IAE_NPAVP2PeerMsg@@@Z
