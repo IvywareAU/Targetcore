@@ -56,7 +56,7 @@ $switches  = @(Get-CompilerSwitches $Configuration) + '/std:c++latest', "/I$repo
 $libraries = 'Msgcore.lib', 'Targetcore.lib', 'ws2_32.lib', 'MsWsock.lib', 'Propsys.lib',
              'shell32.lib', 'ole32.lib', (Get-ComLibrary $Configuration)
 
-foreach ($name in 'class_sizes', 'log_reference') {
+foreach ($name in 'class_sizes', 'log_reference', 'out_of_memory') {
     Build-Program "$bin\$name.exe" $switches "$PSScriptRoot\$name.cpp" $libraries $LibDir
 }
 
@@ -75,6 +75,8 @@ if (-not $Record) { Compare-ClassSizes $measured "$reference\$sizes" }
 
 $folders = if ($Record) { @($results) } else { @($results, $reference) }
 Invoke-Check 'log files' "$bin\log_reference.exe" $folders
+
+Invoke-Check 'out of memory' "$bin\out_of_memory.exe" @()
 
 if ($Record) {
     Copy-Item "$results\*" $reference -Force

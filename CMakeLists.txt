@@ -553,6 +553,23 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/TargetcoreConfig.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Targetcore)
 
 # ---------------------------------------------------------------------------
+# p2p_outofmemory -- MsgexceptionLog and a pump thread with every allocation made
+# to fail in turn. Linux only here: on Windows baseline-check/run_baseline.ps1
+# runs the same file against the DLL that ships.
+# ---------------------------------------------------------------------------
+if(NOT WIN32)
+    add_executable(p2p_outofmemory baseline-check/out_of_memory.cpp)
+    target_compile_features(p2p_outofmemory PRIVATE cxx_std_23)
+    target_include_directories(p2p_outofmemory PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+    target_compile_options(p2p_outofmemory PRIVATE -fpermissive)
+    target_link_libraries(p2p_outofmemory PRIVATE targetcore msgcore)
+    add_test(NAME p2p_outofmemory COMMAND p2p_outofmemory)
+    set_tests_properties(p2p_outofmemory PROPERTIES TIMEOUT 300)
+endif()
+
+# ---------------------------------------------------------------------------
 # p2p_windowswap -- P2PeerContextSwap ( HWND, UINT ) with no MFC application
 # object, where it used to crash. swap-check/window_swap.cpp says what it covers.
 #

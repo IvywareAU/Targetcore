@@ -327,6 +327,9 @@ MsgexceptionLog::LogfileWrite ( int nSubrecord, CString& strMessage )
 	  }
 	  // Exceptions
   	// NOTES: Historically this would have propagated up through the stack
+    //      : Out of memory loses the entry, not the program
+    catch ( const std::bad_alloc& ) { }
+    catch ( CMemoryException *pEx ) { pEx->Delete ( ); }
   	catch ( ... )
   	{
       ASSERT(0);
@@ -385,6 +388,8 @@ MsgexceptionLog::LogfileRollover ( COleDateTime& dtCurrent )
 	      //VMSevents_DebuglogAudit();
 #endif
 	  }
+	  catch ( const std::bad_alloc& ) { }
+	  catch ( CMemoryException *pEx ) { pEx->Delete ( ); }
 	  catch (...)
 	  {
 		  ASSERT(0);
@@ -485,6 +490,9 @@ MsgexceptionLog::Breakpoint ( LPCWSTR lpBreakpointMsg )
 	  }
 	  // Exceptions
   	// NOTES: Historically this would have propagated up through the stack
+    //      : Out of memory loses the entry, not the program
+    catch ( const std::bad_alloc& ) { }
+    catch ( CMemoryException *pEx ) { pEx->Delete ( ); }
   	catch ( ... )
   	{
       ASSERT(0);

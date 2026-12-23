@@ -233,7 +233,12 @@ P2PeerTarget::ProcPump ( void *pvContext )
       //        life cycle management sequences
       CreateP2PmsgPump ( pTarget->GetHubID()
                        , pContext->oP2Paddr.c_name(), pTarget );
-      (pTarget->*pfnRunPump) ( );
+      // NOTES: Whatever ends the pump, it is closed below. One left on record
+      //        with no thread would keep ClosePump() waiting for ever
+      try { (pTarget->*pfnRunPump) ( ); }
+      catch_pP2Pevent_Cancel
+      catch_pCException_Cancel
+      catch_ALL_Cancel
       if ( pnPumpID && *pnPumpID == GetCurrentThreadId() )
         *pnPumpID = 0;                 // Flags pump closure
       CloseP2PmsgPump ( );
