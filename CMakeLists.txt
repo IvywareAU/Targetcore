@@ -595,7 +595,8 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# p2p_spawnpump -- SpawnPump() used to lose the thread handle when it returned 0.
+# p2p_spawnpump -- SpawnPump() and SpawnHub() used to lose the thread handle when
+# they returned 0.
 # spawn-check/spawn_pump.cpp says what it covers.
 # ---------------------------------------------------------------------------
 add_executable(p2p_spawnpump spawn-check/spawn_pump.cpp)
