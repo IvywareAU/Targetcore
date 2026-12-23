@@ -160,18 +160,28 @@ P2PeerTarget::SpawnPump ( LPTHREAD_START_ROUTINE pfnThreadProc
 
     // Confirm operation
     // NOTES: Contracted for P2PmsgPump operation upon return
+    //      : Returning 0 leaves the caller no handle to close, so it is closed
+    //        here. A pump that ends at once can take either exit
     DWORD dwExitCode;
     UINT  uSpins = 0;
     while ( !P2PmsgPumpExists(*pnP2PumpID) )
     {
       if ( !GetExitCodeThread(hThread,&dwExitCode)                ||
                                        dwExitCode != STILL_ACTIVE    )
+      {
+        CloseHandle ( hThread );
         return 0;                      // Operational failure
+      }
       YieldForP2PmsgPump ( uSpins );   // Yield (escalating - see header)
+    }
+    if ( !P2PmsgPumpExists(*pnP2PumpID) )
+    {
+      CloseHandle ( hThread );
+      return 0;
     }
 
     // Tidy up and
-    return P2PmsgPumpExists(*pnP2PumpID) ? hThread : 0;
+    return hThread;
 }
 
 //
