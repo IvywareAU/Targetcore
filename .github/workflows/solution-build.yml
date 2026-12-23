@@ -337,6 +337,15 @@ jobs:
         with:
           path: mscs/Targetcore
 
+      # TEMPORARY, until MscsUnitTests has this change itself. A P2PString cannot be
+      # assigned to a CString that exists (Msgcore/Platform/p2pstring.h says why).
+      # Remove this step before the branch is merged.
+      - name: p2p_imagegen.cpp assigns through GetString()
+        shell: bash
+        run: |
+          sed -i -E 's/((\*pstrWhy|strWhy) = pEVT->GetMessage\(\));/\1.GetString();/' mscs/MscsUnitTests/p2p_imagegen.cpp
+          git -C mscs/MscsUnitTests diff
+
       # Fail loudly and specifically. A missing sibling must never read as a
       # skip, and it must never read as a Targetcore defect either.
       - name: Verify the sibling layout

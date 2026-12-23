@@ -87,11 +87,7 @@ TestLog ( )
       , [&] { upLog->SetFirstentryPrefix ( L"a prefix long enough not to fit inside the string object" ); return true; }
       , [&] ( bool, long ) -> const char* { return nullptr; }
       , [&] { upLog->SetFirstentryPrefix ( L"a prefix long enough not to fit inside the string object" ); } );
-    Sweep ( "MsgexceptionLog, Breakpoint"
-      , [&] { }
-      , [&] { upLog->Breakpoint ( L"" ); return true; }
-      , [&] ( bool, long ) -> const char* { return nullptr; }
-      , [&] { } );
+    //  Not Breakpoint: since P2PString replaced CString it allocates nothing
 
     upLog->Shutdown ( );
     //  Startup registered the log for events and Shutdown does not undo it
