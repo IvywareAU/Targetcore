@@ -1,0 +1,13 @@
+diff --git a/P2PmsgTreeCtrl.cpp b/P2PmsgTreeCtrl.cpp
+index c5ec0fb..cb16cf0 100644
+--- a/P2PmsgTreeCtrl.cpp
++++ b/P2PmsgTreeCtrl.cpp
+@@ -599,7 +599,7 @@ CP2PmsgTreeCtrl::GetItemPath ( HTREEITEM hItem )
+     const P2Pos posItem = GetItemData ( hItem );
+     if ( posItem == NULL )
+       return CString();
+-    return m_pP2PmsgMgr->P2Pos2Path ( posItem );
++    return m_pP2PmsgMgr->P2Pos2Path ( posItem ).GetString();
+ }
+ 
+ CString

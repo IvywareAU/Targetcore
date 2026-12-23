@@ -1,0 +1,38 @@
+diff --git a/src/FacadeHub.cpp b/src/FacadeHub.cpp
+index cd839ed..1618d98 100644
+--- a/src/FacadeHub.cpp
++++ b/src/FacadeHub.cpp
+@@ -3256,7 +3256,7 @@ FacadeHub::ReportBounce ( P2PeerMsg *pMsg )
+       P2Pevent *pEVT = pMsg->ExtractP2Pevent();
+       if ( pEVT )
+       {
+-        csWhy = pEVT->GetMessage();
++        csWhy = pEVT->GetMessage().GetString();
+         pEVT->Cancel ( false );        // our copy; the base handler shows its own
+       }
+     }
+diff --git a/src/FacadeNetwork.cpp b/src/FacadeNetwork.cpp
+index 7e0ec10..a3b7275 100644
+--- a/src/FacadeNetwork.cpp
++++ b/src/FacadeNetwork.cpp
+@@ -1179,7 +1179,7 @@ FacadeNetwork::DeliverDiag ( const P2Pevent& rEvent )
+         if ( bWanted )
+         {
+           lpszModule = rEvt.GetModule();
+-          csText     = rEvt.GetMessage();
++          csText     = rEvt.GetMessage().GetString();
+         }
+       }
+       catch ( ... ) { bWanted = false; }
+@@ -1299,9 +1299,9 @@ FacadeNetwork::GetDiagText ( unsigned int part
+     {
+       switch ( part )
+       {
+-        case p2pf::P2PF_DIAGT_MESSAGE: csOut = rEvt.GetMessage();     break;
++        case p2pf::P2PF_DIAGT_MESSAGE: csOut = rEvt.GetMessage().GetString();     break;
+         case p2pf::P2PF_DIAGT_MODULE:  csOut = rEvt.GetModule();      break;
+-        case p2pf::P2PF_DIAGT_ADVICE:  csOut = rEvt.GetAdvice();      break;
++        case p2pf::P2PF_DIAGT_ADVICE:  csOut = rEvt.GetAdvice().GetString();      break;
+         case p2pf::P2PF_DIAGT_SERVICE: csOut = rEvt.GetService();     break;
+         case p2pf::P2PF_DIAGT_GROUP:   csOut = rEvt.GetGroup();       break;
+         case p2pf::P2PF_DIAGT_CLASS:   csOut = rEvt.GetClassText();   break;
