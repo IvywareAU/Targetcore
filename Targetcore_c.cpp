@@ -26,11 +26,11 @@
 #include "P2PeerConWsa.h"
 #include "P2PeerHub.h"
 #include "P2Pwin32.h"        // StartupP2Pmsg / CleanupP2Pmsg (P2Pmsg environment)
-// The version first: Msgcore before 4.2.0 has no Msgcore_c_cxx.h, and a
-// missing file says nothing about which Msgcore is needed
+// The version first: an older Msgcore has no P2PString, and the errors that
+// gives say nothing about which Msgcore is needed
 #include "Msgcore_version.h"
-#if !MSGCORE_VERSION_AT_LEAST(4,2,0)
-#error p2peermsg_body needs Msgcore 4.2.0 or later (msgcore_field_from_object)
+#if !MSGCORE_VERSION_AT_LEAST(5,0,0)
+#error Targetcore 4 needs Msgcore 5.0.0 or later (P2PString)
 #endif
 #include "Msgcore_c_cxx.h"    // msgcore_field_from_object, for p2peermsg_body
 

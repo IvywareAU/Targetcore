@@ -3,6 +3,65 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 4.0.0
+
+A major release, made together with Msgcore 5.0.0, which it needs. **Targetcore no longer uses MFC or
+ATL on Windows.** It builds in a Visual Studio without those components, and `Targetcore.dll` no
+longer needs `mfc140u.dll`.
+
+**If you use the C API (`Targetcore_c.h`) or the NuGet package**, nothing changes in your code. The C
+API, the message image and every wire format are the same, so 4.0.0 and 3.18.0 hubs can talk to each
+other.
+
+**If you use the C++ classes, rebuild every program against the new headers of both libraries.**
+Class sizes and exported names have changed, so do not mix old and new builds.
+
+### `P2PString` replaces `CString`
+
+The C++ API now takes and returns `P2PString`. MFC programs can go on using `CString` in their own
+code. Creating a `CString` from a returned string still works, and so does passing one for a
+`const CString&`. **Assigning to a `CString` that already exists needs `.GetString()`:**
+
+```cpp
+csWhy = pEVT->GetMessage();               // before: now an ambiguous conversion
+csWhy = pEVT->GetMessage().GetString();   // now
+```
+
+`P2PString` converts to both `CString` and `const wchar_t*`, and `CString` can be assigned from
+either, so the compiler does not choose. The new line also compiles with older versions, so you can
+change your code before you upgrade. These need an edit too:
+
+- **`?:` with a `P2PString` on one side and a `CString` on the other.** Make both sides a `CString`:
+  `pEVT ? CString(pEVT->GetMessage().GetString()) : CString(L"none")`.
+- **A library function that fills in a `CString&`.** Pass a `P2PString`.
+- **A string passed for `%s`** in `Format` or `printf`. Write `(LPCWSTR)str` or `str.GetString()`.
+  Compile with `/we4840` to find any that are left.
+
+The [Msgcore 5.0.0 release notes](https://github.com/IvywareAU/Msgcore/blob/master/RELEASE_NOTES.md)
+have more examples.
+
+### Other changes for C++ programs
+
+- **Includes.** The Targetcore headers no longer include MFC for you. A program that uses MFC includes
+  `afxwin.h` itself, before the Targetcore headers.
+- **Connections are no longer a `CObject`.** `P2PeerConPlc` has no base class, so `P2PeerCon` classes
+  have no `CRuntimeClass`, and `DECLARE_DYNCREATE` cannot name them as a base.
+- **The log class.** `MsgexceptionLog` uses `std::tm` where it had `COleDateTime`.
+- **Removed:** `P2PresourceState` and `MANAGE_RESOURCE_STATE`, which nothing in Targetcore used.
+- **MFC exceptions from a message handler** are still caught by the pump. They are reported as an
+  unknown exception, without their own text.
+- **`DEBUG_NEW`.** The public headers no longer redefine `new`.
+
+### Fixes
+
+- **Moving a message to a window crashed in a program with no MFC application object.**
+  `P2PeerContextSwap(HWND, UINT)` read `AfxGetApp()`, which is null there. With a null window, the
+  message now goes to the thread that called `StartupP2Pmsg()`. On Linux, that case used to send the
+  message round the hub's own pump for ever.
+- **`SpawnPump` and `SpawnHub` left a thread handle open** when the pump or hub ended before they
+  found it and they returned 0. A race on the pump's ID is fixed too.
+- **`ClosePump` could wait for ever** for a pump thread that had run out of memory.
+
 ## 3.18.0
 
 A minor release; it needs Msgcore 4.2.0. The flat C API gains two functions and nothing on it is

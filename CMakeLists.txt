@@ -437,8 +437,8 @@ endif()
 # Targetcore_c.h is still the ONLY header here that a stranger can include. It
 # is the surface the Java/Panama bindings are generated from, and its 101 symbols
 # are exported from the DLL and the .so alike. The C++ headers are deliberately
-# NOT installed: every one of them reaches stdafx.h, which reaches ../Msgcore/Platform
-# and MFC, so installing them would publish a surface that cannot compile
+# NOT installed: every one of them reaches stdafx.h, which reaches ../Msgcore/Platform,
+# so installing them would publish a surface that cannot compile
 # anywhere outside this solution. Shipping a header that cannot be included is
 # worse than shipping none -- which is precisely the mistake the version header
 # had already made, in miniature.

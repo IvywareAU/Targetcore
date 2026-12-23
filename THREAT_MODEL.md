@@ -406,7 +406,7 @@ Each of these is a decision, not an omission, and each has a reason that is not 
 - **An already-compromised local machine.** §6.4 answers a careless posture, not an attacker who is
   already running as the same user. Once they are, the key is theirs.
 
-- **Upstream code** — MFC, the Visual C++ runtime, the Windows SDK, OpenSSL, liburing. Report those
+- **Upstream code** — the Visual C++ runtime, the Windows SDK, OpenSSL, liburing. Report those
   upstream.
 
 - **The C++ class surface.** The compatibility promise excludes it, and it

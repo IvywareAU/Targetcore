@@ -783,7 +783,7 @@ This is a small, unfunded project. These are honest targets, not a contractual S
 - The *generated* Java bindings in the separate Java tree — report those there. The C surface they
   are generated from is in this repository and **is** in scope, above
 - Findings that require an already-compromised local machine
-- Vulnerabilities in MFC, the Visual C++ runtime, the Windows SDK, OpenSSL, or liburing — report
+- Vulnerabilities in the Visual C++ runtime, the Windows SDK, OpenSSL, or liburing — report
   those upstream
 
 ### Disclosure
