@@ -97,7 +97,7 @@
 #include <thread>
 #include <vector>
 
-#if defined(_WIN32) && defined(_AFXDLL)
+#if defined(__AFXWIN_H__)       // builds from before the MFC removal
 CWinApp theApp;                 // MFC: one per executable, as the suite has
 #endif
 

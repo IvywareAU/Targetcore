@@ -260,8 +260,6 @@
 ?CreateHub@P2PeerHub@@UAEHPB_WI@Z
 ?CreateIOCP@P2PeerCon@@QAEXPAX@Z
 ?CreateListenPipe@P2PeerConPipe@@AAEXXZ
-?CreateObject@P2PeerCon@@SGPAVCObject@@XZ
-?CreateObject@P2PeerConPlc@@SGPAVCObject@@XZ
 ?CreateP2PeventSink@@YAIPAVP2PeerTarget@@_N@Z
 ?CreateP2PeventSinkdebug@@YAIKP6GXIKABVP2Pevent@@@Z_N@Z
 ?CreateP2Pexpump@@YAKKPAVP2PeerTarget@@@Z
@@ -405,8 +403,6 @@
 ?GetRecvThrottleCount@P2PeerCon@@QBEKXZ
 ?GetRelayAttest@P2PeerMsg@@QAEPBXPAI@Z
 ?GetRequiredTrust@P2PeerHub@@QAE?AW4P2PeerConTrust_e@@XZ
-?GetRuntimeClass@P2PeerCon@@UBEPAUCRuntimeClass@@XZ
-?GetRuntimeClass@P2PeerConPlc@@UBEPAUCRuntimeClass@@XZ
 ?GetScope@P2PeerMsg@@QBEPB_WXZ
 ?GetScopeOrDestin@P2PeerMsg@@QBEPB_WXZ
 ?GetSealCeiling@P2PeerioGcm@@QBE_KXZ
@@ -418,8 +414,6 @@
 ?GetServiceName@P2PeerService@@QAEPB_WXZ
 ?GetSource@P2PeerMsg@@QBEPB_WXZ
 ?GetState@P2PeerCon@@QAEKK@Z
-?GetThisClass@P2PeerCon@@SGPAUCRuntimeClass@@XZ
-?GetThisClass@P2PeerConPlc@@SGPAUCRuntimeClass@@XZ
 ?GetThisClassName@P2PeerEvents@@IBEPB_WXZ
 ?GetThisClassName@P2PeerExpump@@IBEPB_WXZ
 ?GetThisClassName@P2PeerHub@@IBEPB_WXZ
@@ -993,8 +987,6 @@
 ?WrapFactory@P2PeerMsg@@QAEPAV1@PB_WPBXI@Z
 ?WrappedResponseFactory@P2PeerMsg@@QAEPAV1@PB_WPBXI@Z
 ?WsaLogFactory@P2PeerEvents@@SAPAV1@PB_W00FK@Z
-?_GetBaseClass@P2PeerCon@@KGPAUCRuntimeClass@@XZ
-?_GetBaseClass@P2PeerConPlc@@KGPAUCRuntimeClass@@XZ
 ?_P2PeerConEntries@P2PeerEvents@@0QBUP2P_CONMAP_ENTRY@@B
 ?_P2PeerConEntries@P2PeerExpump@@0QBUP2P_CONMAP_ENTRY@@B
 ?_P2PeerConEntries@P2PeerHub@@0QBUP2P_CONMAP_ENTRY@@B
@@ -1011,8 +1003,6 @@
 ?c_name@P2PeerMsg@@QBEPB_WXZ
 ?c_wstr@P2Paddr@@QBEPB_WXZ
 ?c_wstr@P2Padomain@@QBEPB_WXZ
-?classP2PeerCon@P2PeerCon@@2UCRuntimeClass@@B
-?classP2PeerConPlc@P2PeerConPlc@@2UCRuntimeClass@@B
 ?g_P2PeerMsgInstances@@3U?$atomic@I@std@@A
 ?g_pP2PeerEvents@@3PAVP2PeerEvents@@A
 ?kAttestMaxDepth@P2PeerMsg@@2HB

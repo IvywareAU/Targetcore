@@ -46,28 +46,3 @@
   // #pragma message("***** Targetcore_EXPORTS IS NOT DEFINED *****")
   #define Targetcore_EXT __declspec(dllimport)
 #endif
-
-//
-//  Manages MFC resource state for the Targetcore DLL
-//  NOTES: Not to be exported, MUST remain private to DLL for which it's instanciated
-//       : Each MFC extension DLL requires it's own specialised implementation
-//         for its own resource instance
-//       : MANAGE_RESOURCE_STATE preceeds any local resource reference. Stack
-//         implementation restores previous state upon exit
-//       : CDialog derived classes require DoModal_EoD() to be overridden with
-//         int <name>Dlg::DoModal_EoD()
-//         {
-//           MANAGE_RESOURCE_STATE;
-//           return CDialog::DoModal_EoD();
-//         }
-#if defined (Targetcore_EXPORTS)
-class P2PresourceState                 // Do not export
-{
-    public:
-      P2PresourceState();
-     ~P2PresourceState();
-    protected:
-      HINSTANCE m_hRestore;
-};
-#define MANAGE_RESOURCE_STATE P2PresourceState oP2Pstate
-#endif

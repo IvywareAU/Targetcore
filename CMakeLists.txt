@@ -98,10 +98,10 @@ set(TARGETCORE_SOURCES_COMMON
     Targetcore_c_u8.cpp)
 
 if(WIN32)
-    # Windows/MSVC: the CNG/BCrypt crypto backend (P2PCngCrypto.cpp, body #ifdef _WIN32) and
-    # the MFC-extension-DLL entry (dllmain). Native IOCP lives in P2Pwin32/P2PeerCon, so no
-    # io_uring shim. MFC dynamic (UseOfMfc=Dynamic); CMAKE_MFC_FLAG must precede add_library().
-    set(CMAKE_MFC_FLAG 2)
+    # Windows/MSVC: the CNG/BCrypt crypto backend (P2PCngCrypto.cpp, body #ifdef _WIN32).
+    # Native IOCP lives in P2Pwin32/P2PeerCon, so no io_uring shim. No MFC: CMAKE_MFC_FLAG is
+    # reset because a consumer that uses MFC can have set it for the whole tree.
+    set(CMAKE_MFC_FLAG 0)
     # Targetcore.rc carries VS_VERSION_INFO (company, product, version, copyright) and the
     # IDS_APP_TITLE string. Without it a CMake-built DLL has no .rsrc section at all, so it
     # reports no version to Explorer or to an installer while the vcxproj-built one does.
@@ -110,7 +110,6 @@ if(WIN32)
     enable_language(RC)
     set(TARGETCORE_SOURCES ${TARGETCORE_SOURCES_COMMON}
         P2PCngCrypto.cpp
-        dllmain.cpp
         Targetcore.rc)
     # Excluded (as in the vcxproj-vs-CMake split): stdafx.cpp is the classic /Yc PCH TU; this
     # build compiles each TU's own #include "stdafx.h" without a target PCH (see note below).
@@ -251,9 +250,8 @@ else()
 endif()
 
 if(WIN32)
-    # Match the vcxproj preprocessor set (CMAKE_MFC_FLAG adds _AFXDLL + the shared runtime;
-    # _AFXEXT marks the MFC extension DLL).
-    target_compile_definitions(targetcore PRIVATE WIN32 _WINDOWS _AFXEXT)
+    # Match the vcxproj preprocessor set.
+    target_compile_definitions(targetcore PRIVATE WIN32 _WINDOWS)
     # See the identical note in Msgcore/CMakeLists.txt: the target is lowercase because CMake
     # targets are identifiers, the artifact is Targetcore.dll because that is what the vcxproj
     # ships and what every consumer resolves.
@@ -303,20 +301,16 @@ endif()
 # The DebugLib/ReleaseLib shape (MSCS_BUILD_STATIC_LIBS, off by default).
 #
 # Taken from Targetcore(2026).vcxproj rather than assumed. Those configurations are
-# ConfigurationType=StaticLibrary, UseOfMfc=Dynamic (so CMAKE_MFC_FLAG 2 still applies),
-# preprocessor WIN32;_WINDOWS;_DEBUG;Msgcore_STATIC;Targetcore_STATIC -- no Targetcore_EXPORTS
-# and no _AFXEXT -- and, the one difference in the TU list, they set ExcludedFromBuild on
-# dllmain.cpp in all four Lib configurations. That is the part a mirror gets wrong by
-# defaulting: an archive has no DllMain, and leaving it in links a second one into whatever
-# DLL eventually swallows this library. Targetcore.rc is NOT excluded there, so it stays here
-# too, even though a version resource in an archive does nothing on its own.
+# ConfigurationType=StaticLibrary, preprocessor
+# WIN32;_WINDOWS;_DEBUG;Msgcore_STATIC;Targetcore_STATIC -- no Targetcore_EXPORTS -- with the
+# same sources. Targetcore.rc is NOT excluded there, so it stays here too, even though a
+# version resource in an archive does nothing on its own.
 #
 # msgcore_static, not msgcore: mixing an archive built with Msgcore_STATIC against the import
 # library of Msgcore.dll gives one definition compiled two ways.
 # ---------------------------------------------------------------------------
 if(MSCS_BUILD_STATIC_LIBS)
     set(TARGETCORE_STATIC_SOURCES ${TARGETCORE_SOURCES})
-    list(REMOVE_ITEM TARGETCORE_STATIC_SOURCES dllmain.cpp)
     add_library(targetcore_static STATIC ${TARGETCORE_STATIC_SOURCES})
     target_compile_features(targetcore_static PUBLIC cxx_std_23)
     target_include_directories(targetcore_static PRIVATE

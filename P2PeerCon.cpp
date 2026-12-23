@@ -180,8 +180,6 @@ struct P2PeerConSourceTally
 
 ///////////////////////////////////////////////////////////////////////
 //  Constructors and destructor
-IMPLEMENT_DYNCREATE(P2PeerCon,P2PeerConPlc)
-
 constexpr __time64_t
 iLoginTimeoutSeconds = 20;             // Login sequences must be
                                        //   processed within this time
@@ -6782,7 +6780,6 @@ P2PeerCon::Serialise ( LPCTNAM lpszVar )
 //         of P2PeerCon objects
 //       : Manages private interactions between P2Peer, P2PeerCon
 //         objects and the P2Pmsg pump
-IMPLEMENT_DYNCREATE(P2PeerConPlc,CObject)
 P2PeerConPlc::P2PeerConPlc ( )
 {
     // Firstly

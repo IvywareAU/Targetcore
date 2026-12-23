@@ -53,8 +53,8 @@ Copy-Item $dll, "$msgcore\out\$Platform\$Configuration\Msgcore.dll" $bin
 
 Use-VisualStudio $Platform
 $switches  = @(Get-CompilerSwitches $Configuration) + '/std:c++latest', "/I$repo", "/I$msgcore"
-$libraries = 'Msgcore.lib', 'Targetcore.lib', 'ws2_32.lib', 'MsWsock.lib', 'Propsys.lib',
-             'shell32.lib', 'ole32.lib', (Get-ComLibrary $Configuration)
+$libraries = @('Msgcore.lib', 'Targetcore.lib', 'ws2_32.lib', 'MsWsock.lib', 'Propsys.lib',
+               (Get-ComLibrary $Configuration)) + $SystemLibraries
 
 foreach ($name in 'class_sizes', 'log_reference', 'out_of_memory') {
     Build-Program "$bin\$name.exe" $switches "$PSScriptRoot\$name.cpp" $libraries $LibDir

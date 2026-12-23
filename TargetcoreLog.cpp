@@ -17,7 +17,6 @@
 //  MsgexceptionLog definitions
 //
 #include "stdafx.h"
-#include "afxwin.h"
 //#include <sys\timeb.h>
 #include "P2Peer.h"
 #include "Msgexception.h"
@@ -25,6 +24,7 @@
 
 #include "TargetcoreLog.h"
 #include <fcntl.h>
+#include <sys/stat.h>        // _S_IREAD, _S_IWRITE
 #include <corecrt_io.h>
 #include <ShlObj_core.h>
 #include <psapi.h>
@@ -344,7 +344,6 @@ MsgexceptionLog::LogfileWrite ( int nSubrecord, const P2PString& strMessage )
   	// NOTES: Historically this would have propagated up through the stack
     //      : Out of memory loses the entry, not the program
     catch ( const std::bad_alloc& ) { }
-    catch ( CMemoryException *pEx ) { pEx->Delete ( ); }
   	catch ( ... )
   	{
       ASSERT(0);
@@ -404,7 +403,6 @@ MsgexceptionLog::LogfileRollover ( const std::tm& tmCurrent )
 #endif
 	  }
 	  catch ( const std::bad_alloc& ) { }
-	  catch ( CMemoryException *pEx ) { pEx->Delete ( ); }
 	  catch (...)
 	  {
 		  ASSERT(0);
@@ -507,7 +505,6 @@ MsgexceptionLog::Breakpoint ( LPCWSTR lpBreakpointMsg )
   	// NOTES: Historically this would have propagated up through the stack
     //      : Out of memory loses the entry, not the program
     catch ( const std::bad_alloc& ) { }
-    catch ( CMemoryException *pEx ) { pEx->Delete ( ); }
   	catch ( ... )
   	{
       ASSERT(0);

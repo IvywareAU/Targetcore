@@ -387,11 +387,11 @@ CancelP2PmsgTimer( PITimerID nPITimerID, bool bCallback = true );
 //
 //  P2PeerMsg_MAP implementation prototypes
 //  NOTES: Referenced from On_P2PeerMsg only
-const P2P_MSGMAP_ENTRY* AFXAPI
+const P2P_MSGMAP_ENTRY* WINAPI
 FindP2PeerMsgEntry ( const P2P_MSGMAP_ENTRY *lpEntry
                    , P2PeerMsg *pMsg
                    , P2Pmsg_t nMsg, UINT nCode, UINT nID );
-extern msgRESULT AFXAPI
+extern msgRESULT WINAPI
 DispatchP2PeerMsg  ( P2PeerTarget *pTarget, UINT nID, int nCode
                    , P2P_PMSG pfn, void *pvExtra
                    , UINT_PTR nSig
@@ -400,10 +400,10 @@ DispatchP2PeerMsg  ( P2PeerTarget *pTarget, UINT nID, int nCode
 //
 //  P2PeerSnc_MAP implementation prototypes
 //  NOTES: Referenced from On_P2PeerSnc only
-const P2P_SNKMAP_ENTRY* AFXAPI
+const P2P_SNKMAP_ENTRY* WINAPI
 FindP2PeerSnkEntry ( const P2P_SNKMAP_ENTRY *lpEntry
                    , P2Pmsg_t nMsg, UINT nCode );
-extern BOOL AFXAPI
+extern BOOL WINAPI
 DispatchP2PeerSnk  ( P2PeerTarget *pTarget, int nCode
                    , P2P_PSNK pfn, void *pvExtra
                    , UINT_PTR nSig
@@ -412,10 +412,10 @@ DispatchP2PeerSnk  ( P2PeerTarget *pTarget, int nCode
 //
 //  P2PeerSys_MAP implementation prototypes
 //  NOTES: Referenced from On_P2PeerSys only
-const P2P_SYSMAP_ENTRY* AFXAPI
+const P2P_SYSMAP_ENTRY* WINAPI
 FindP2PeerSysEntry ( const P2P_SYSMAP_ENTRY *lpEntry
                    , P2Pmsg_t nMsg, UINT nCode );
-extern BOOL AFXAPI
+extern BOOL WINAPI
 DispatchP2PeerSys  ( P2PeerTarget *pTarget, int nCode
                    , P2P_PSYS pfn, void *pvExtra
                    , UINT_PTR nSig
@@ -424,11 +424,11 @@ DispatchP2PeerSys  ( P2PeerTarget *pTarget, int nCode
 //
 //  P2PeerCon_MAP implementation prototypes
 //  NOTES: Referenced from On_P2PeerCon only
-const P2P_CONMAP_ENTRY* AFXAPI
+const P2P_CONMAP_ENTRY* WINAPI
 FindP2PeerConEntry ( const P2P_CONMAP_ENTRY *lpEntry
                    , P2Pmsg_t nMsg, UINT nCode
                    , P2PeerCon *pCon, P2PeerMsg *pMsg );
-extern conRESULT AFXAPI
+extern conRESULT WINAPI
 DispatchP2PeerCon  ( P2PeerTarget *pTarget
                    , P2PeerCon *pCon, int nCode, P2Pmsg_t nMsg
                    , P2P_PMSG pfn, void *pvExtra

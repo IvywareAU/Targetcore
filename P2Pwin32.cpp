@@ -5303,7 +5303,7 @@ CWnd_OnP2PeerTarget ( WPARAM wParam, LPARAM lParam )
 //               Located message map entry
 //                 0.. Not found
 //
-const P2P_MSGMAP_ENTRY* AFXAPI
+const P2P_MSGMAP_ENTRY* WINAPI
 FindP2PeerMsgEntry ( const P2P_MSGMAP_ENTRY *lpEntry
                    , P2PeerMsg *pMsg
                    , P2Pmsg_t nMsg, UINT nCode, UINT nID )
@@ -5376,7 +5376,7 @@ FindP2PeerMsgEntry ( const P2P_MSGMAP_ENTRY *lpEntry
 //  Returns:     msgRESULT
 //               Completion summary
 //
-extern msgRESULT AFXAPI
+extern msgRESULT WINAPI
 DispatchP2PeerMsg ( P2PeerTarget *pTarget, UINT nID, int nCode
                   , P2P_PMSG pfn, void *pvExtra
                   , UINT_PTR nSig
@@ -5389,7 +5389,7 @@ DispatchP2PeerMsg ( P2PeerTarget *pTarget, UINT nID, int nCode
     //P2PeerMsg    *pMsg    = 0;
     msgRESULT   msgResult = msgHANDLED;
     //ASSERT_VALID(pTarget); FIX-ME
-    UNUSED(nCode);   // unused in release builds
+    (void)nCode;     // unused in release builds
 
     union P2PeerMsgMapFunctions mmf;
     mmf.pfn = pfn;
@@ -5494,7 +5494,7 @@ DispatchP2PeerMsg ( P2PeerTarget *pTarget, UINT nID, int nCode
 //               Located message map entry
 //                 0.. Not found
 //
-const P2P_SYSMAP_ENTRY* AFXAPI
+const P2P_SYSMAP_ENTRY* WINAPI
 FindP2PeerSysEntry ( const P2P_SYSMAP_ENTRY *lpEntry
                    , P2Pmsg_t nMsg, UINT nCode )
 {
@@ -5553,7 +5553,7 @@ FindP2PeerSysEntry ( const P2P_SYSMAP_ENTRY *lpEntry
 //                 true... Stop message routing
 //                 false.. Continue
 //
-extern BOOL AFXAPI
+extern BOOL WINAPI
 DispatchP2PeerSys ( P2PeerTarget *pTarget, int nCode
                   , P2P_PSYS pfn, void *pvExtra
                   , UINT_PTR nSig
@@ -5564,7 +5564,7 @@ DispatchP2PeerSys ( P2PeerTarget *pTarget, int nCode
     P2Pmsg    *pP2Pmsg = (P2Pmsg *)pvExtra;
     BOOL bResult = TRUE; // default is ok
     //ASSERT_VALID(pTarget); FIX-ME
-    UNUSED(nCode);   // unused in release builds
+    (void)nCode;     // unused in release builds
 
     union P2PeerSysMapFunctions mmf;
     mmf.pfn = pfn;
@@ -5621,7 +5621,7 @@ DispatchP2PeerSys ( P2PeerTarget *pTarget, int nCode
 //               Located message map entry
 //                 0.. Not found
 //
-const P2P_SNKMAP_ENTRY* AFXAPI
+const P2P_SNKMAP_ENTRY* WINAPI
 FindP2PeerSnkEntry ( const P2P_SNKMAP_ENTRY *lpEntry
                    , P2Pmsg_t nMsg, UINT nCode )
 {
@@ -5680,7 +5680,7 @@ FindP2PeerSnkEntry ( const P2P_SNKMAP_ENTRY *lpEntry
 //                 true... Stop message routing
 //                 false.. Continue
 //
-extern BOOL AFXAPI
+extern BOOL WINAPI
 DispatchP2PeerSnk ( P2PeerTarget *pTarget, int nCode
                   , P2P_PSNK pfn, void *pvExtra
                   , UINT_PTR nSig
@@ -5691,7 +5691,7 @@ DispatchP2PeerSnk ( P2PeerTarget *pTarget, int nCode
     P2Pmsg    *pP2Pmsg = (P2Pmsg *)pvExtra;
     BOOL bResult = TRUE; // default is ok
     //ASSERT_VALID(pTarget); FIX-ME
-    UNUSED(nCode);   // unused in release builds
+    (void)nCode;     // unused in release builds
 
     union P2PeerSnkMapFunctions mmf;
     mmf.pfn = pfn;
@@ -5768,7 +5768,7 @@ DispatchP2PeerSnk ( P2PeerTarget *pTarget, int nCode
 //               Located P2PeerCon map entry
 //                 0.. Not found
 //
-const P2P_CONMAP_ENTRY* AFXAPI
+const P2P_CONMAP_ENTRY* WINAPI
 FindP2PeerConEntry ( const P2P_CONMAP_ENTRY *pEntry
                    , P2Pmsg_t nMsg, UINT nCode
                    , P2PeerCon *pCon, P2PeerMsg *pMsg )
@@ -5936,7 +5936,7 @@ if(eConMode==P2PeerCon_Accept)
 //  Returns:     conRESULT
 //               Completion result
 //
-extern conRESULT AFXAPI
+extern conRESULT WINAPI
 DispatchP2PeerCon ( P2PeerTarget *pTarget
                   , P2PeerCon *pCon, int nCode, P2Pmsg_t nMsg
                   , P2P_PCON pfn, void *pExtra
@@ -5946,7 +5946,7 @@ DispatchP2PeerCon ( P2PeerTarget *pTarget
     // Introduce locals
     conRESULT conResult = conHANDLED; // default is ok
     //ASSERT_VALID(pTarget); FIX-ME
-    UNUSED(nCode);   // unused in release builds
+    (void)nCode;     // unused in release builds
 
     union P2PeerConMapFunctions mwf;
     mwf.pfn = pfn;

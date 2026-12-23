@@ -33,10 +33,7 @@
 #include "../Msgcore/tests/baseline/baseline_files.h"
 
 #include <filesystem>
-
-#ifdef _WIN32
-CWinApp theApp;
-#endif
+#include <shlobj.h>            // SHGetKnownFolderPath
 
 namespace fs = std::filesystem;
 
@@ -112,8 +109,6 @@ main ( int argc, char **argv )
     const std::string strOut = argv[1], strRef = argc > 2 ? argv[2] : "";
     AssertsToStderr ( );
 #ifdef _WIN32
-    if ( !AfxWinInit ( ::GetModuleHandle(NULL), NULL, ::GetCommandLine(), 0 ) )
-      return 2;
     const struct { const char *pszName; LANGID wLanguage; } aLocale[] =
       { { "russian", MAKELANGID(LANG_RUSSIAN, SUBLANG_DEFAULT) }
       , { "english", MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US) } };
