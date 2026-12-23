@@ -606,7 +606,8 @@ target_include_directories(p2p_spawnpump PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
 target_link_libraries(p2p_spawnpump PRIVATE targetcore msgcore)
 add_test(NAME p2p_spawnpump COMMAND p2p_spawnpump)
-set_tests_properties(p2p_spawnpump PROPERTIES TIMEOUT 120)
+# Labelled so that sanitizers.yml runs it: only TSan sees the race it covers
+set_tests_properties(p2p_spawnpump PROPERTIES TIMEOUT 120 LABELS security)
 if(WIN32)
     target_compile_definitions(p2p_spawnpump PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
     target_link_libraries(p2p_spawnpump PRIVATE
