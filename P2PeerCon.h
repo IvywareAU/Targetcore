@@ -24,17 +24,10 @@
 //                      
 #pragma once
 
-#include <atomic>   // std::atomic<int> m_cRef / atomic<bool> m_bDestroy - include BEFORE the
-                    // DEBUG_NEW macro below so the header's own operator new isn't rewritten
-#include <memory>   // std::shared_ptr m_pxAccepted - same rule, and it matters more here:
-                    // shared_ptr's control block IS an allocation, so a DEBUG_NEW rewritten
-                    // into this header would allocate it against P2PeerCon.h's line numbers
-#include "RingQue.h" // m_oMsgQue (P2PeerMsgRing) - same rule: its std::vector allocates
-#include <vector>   // P2Padomain's match list, in P2Peer.h below - same rule
-
-#ifndef NO_DEBUG_NEW
-#define new DEBUG_NEW
-#endif
+#include <atomic>   // std::atomic<int> m_cRef / atomic<bool> m_bDestroy
+#include <memory>   // std::shared_ptr m_pxAccepted
+#include "RingQue.h" // m_oMsgQue (P2PeerMsgRing)
+#include <vector>   // P2Padomain's match list, in P2Peer.h below
 
 #include "P2Peer.h"
 #include "P2Peerio.h"
