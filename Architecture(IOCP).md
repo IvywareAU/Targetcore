@@ -568,7 +568,6 @@ and the Visual Studio solution and project files. See [`NOTICE`](NOTICE) for the
 
 ## Dependencies licensed separately
 
-This library is an MFC extension DLL and links against the Microsoft Foundation Classes,
-the Visual C++ runtime, and the Windows SDK's CNG (`bcrypt`, `ncrypt`) — all licensed by
+This library links against the Visual C++ runtime and the Windows SDK's CNG (`bcrypt`, `ncrypt`) — all licensed by
 Microsoft, none redistributed here. The Linux build additionally uses OpenSSL 3
 (Apache 2.0) and liburing (LGPL-2.1 / MIT). These are dependencies, not bundled source.

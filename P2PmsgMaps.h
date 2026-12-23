@@ -25,6 +25,13 @@
 #include "MsgCollectors.h"
 #include "P2Peer.h"                    // P2PmsgCN, P2Pmsg_t
 
+//  One definition of a map out of the many that a header can bring in
+#ifdef _MSC_VER
+  #define P2P_COMDAT __declspec(selectany)
+#else
+  #define P2P_COMDAT __attribute__((weak))
+#endif
+
 //  Post VS2005 Microsoft introduced requirement that ATL/MFC code should use
 //  standard pointer to member with syntax &MyClass::MyMethod, instead
 //  of the legacy non-standard syntax - MyMethod.
@@ -37,16 +44,19 @@
 //         : Subsequent definition introduced to P2Peer<Sys, Con, Msg>_MAP's
 //           to facilitate a common code base between pre-VS2005 and
 //           post-VS2005 implementations.  Both styles accomodated.
-//  One definition of a map out of the many that a header can bring in
-#ifdef _MSC_VER
-  #define P2P_COMDAT __declspec(selectany)
-#else
-  #define P2P_COMDAT __attribute__((weak))
-#endif
-
+//         : MFC's afxwin.h has the same two definitions. C4867 is the warning,
+//           an error by default, about the pre-VS2005 style
 #ifndef  PTM_WARNING_DISABLE
-  #define PTM_WARNING_DISABLE
-  #define PTM_WARNING_RESTORE
+  #ifdef _MSC_VER
+    #define PTM_WARNING_DISABLE \
+	__pragma(warning( push )) \
+	__pragma(warning( disable : 4867 ))
+    #define PTM_WARNING_RESTORE \
+	__pragma(warning( pop ))
+  #else
+    #define PTM_WARNING_DISABLE
+    #define PTM_WARNING_RESTORE
+  #endif
 #endif
   #ifdef _MSC_VER
   #define P2P_MEMFN_CAST      static_cast          // MSVC: legacy bare-name form (PTM warning suppressed)

@@ -68,7 +68,7 @@ the address, the queue, and the map stay exactly as they are. The same kernel th
 frames between two machines over a socket hands them between two hubs in one process as a bare
 pointer, with nothing serialised on the way.
 
-The library ships as an MFC extension DLL (`Targetcore.dll`) with a C++ class API, plus a flat
+The library ships as a DLL (`Targetcore.dll`) with a C++ class API, plus a flat
 `extern "C"` surface (`Targetcore_c.h`) for FFI consumers — including a Java Panama / jextract
 bridge. The C surface is **93 exported entry points** covering `P2Paddr`, `P2PeerMsg`,
 `P2PeerConWsa` and `P2PeerHub`, each `wchar_t`-based call paired with a UTF-8 `_u8` twin so a
@@ -375,7 +375,7 @@ model is IOCP end to end. See [Architecture(IOCP).md](<Architecture(IOCP).md>).
 
 - Visual Studio 2026, platform toolset **v145**
 - C++23 (`/std:c++latest`), C17
-- MFC (built as a **dynamic MFC extension DLL**, `_AFXEXT`)
+- No MFC or ATL. CI builds with the `atlmfc` folder hidden
 - Windows SDK 10 — links `ws2_32`, `MsWsock`, `Propsys`, `comsuppw`, `bcrypt`, `ncrypt`
 - **OpenSSL 3** (libcrypto, static, x64; since 3.13.0) for the P-256 classes, pinned by
   [`vcpkg.json`](vcpkg.json). VS 2026 ships vcpkg, so one command installs it into the git-ignored
@@ -413,32 +413,23 @@ model is IOCP end to end. See [Architecture(IOCP).md](<Architecture(IOCP).md>).
 > translation unit includes `stdafx.h`, and `stdafx.h` includes `..\Platform`. See
 > [The sibling dependencies](#the-sibling-dependencies) for exactly where each binding is.
 
-### Why MFC is being removed
+### No MFC
 
-**Status: planned, not done.** On Windows, Targetcore still builds and runs against MFC. The
-first step has shipped: since 3.16.0 no MFC collection class (`CList`, `CMap`) is left.
+Since 4.0.0 Targetcore uses neither MFC nor ATL on Windows, like Msgcore 5.0.0, which it needs. It
+builds in a Visual Studio that was installed without them, and `Targetcore.dll` loads without
+`mfc140u.dll`.
 
-Targetcore has no windows or dialogs of its own. What it still takes from MFC is a string class
-(`CString`), a date class, one lock, the `CObject` base of `P2PeerConPlc`, the debug macros and
-the extension-DLL start-up code. That small use has a real cost:
+- **Strings.** The C++ API uses `P2PString`, where it had `CString`. Msgcore's Readme says what that
+  means for an MFC program.
+- **Connections.** `P2PeerConPlc` no longer derives from `CObject`, so `P2PeerCon` classes have no
+  `CRuntimeClass` and `DECLARE_DYNCREATE` cannot name them as a base.
+- **Resources.** `P2PresourceState` and `MANAGE_RESOURCE_STATE` are gone from `Targetcore.h`. Nothing
+  used them.
+- **Message handlers.** An MFC exception that a handler lets out into a pump is still caught there,
+  but it is reported as an unknown exception, without its own text.
 
-- **MFC is optional in Visual Studio.** The C++ workload does not install it by default, so
-  building Targetcore from source can stop at a missing `afx.h` on a machine that is otherwise
-  ready.
-- **Package managers build from source.** vcpkg and Conan compile a library on the user's machine
-  or on a build server. Each of those needs MFC before it can build Targetcore, and a server
-  without it cannot test the package.
-- **It is a run-time dependency.** `Targetcore.dll` does not load without `mfc140u.dll`. The Visual
-  C++ Redistributable supplies the Release copy; the Debug copy comes only with Visual Studio.
-- **It ties the C++ API to MFC.** Exported functions have `CString`, `CObject` and `CRuntimeClass`
-  in their signatures, so a C++ program must use the same MFC to link to them.
-- **There are two implementations to keep in step.** Linux has never used MFC:
-  `../Msgcore/Platform/mfcshim.h` stands in for it. One implementation on both platforms removes a
-  source of differences.
-
-Msgcore comes first, because Targetcore shares its string class, and the two change together. The
-flat C API (`Targetcore_c.h`) and every wire format will not change. C++ programs will need changes
-where they use the MFC types, and a rebuild. MFC applications can go on using Targetcore.
+The flat C API (`Targetcore_c.h`) and every wire format are unchanged. C++ programs have to be
+rebuilt. MFC applications can go on using Targetcore.
 
 ---
 
@@ -547,7 +538,7 @@ times carried totals that disagreed while all of them looked current. What still
 
 - **Two of the three substrates are substitutions, not the same code.** The IOCP pump is an io_uring
   shim (`../Msgcore/Platform/p2piocp.cpp`, compiled straight into the library on Linux only,
-  `CMakeLists.txt:108`) and the MFC layer is `../Msgcore/Platform/mfcshim.h`. Crypto is a **second
+  `CMakeLists.txt:108`) and the Win32 calls go through `../Msgcore/Platform`. Crypto is a **second
   implementation** — which is why `crypto_kat` and `seal_interop` exist as Linux-only gates: the login
   transcript and block layout *are* the wire, so a byte of drift between the CNG and OpenSSL backends
   is a login that works only within one operating system. This is permanent and by design, and it is
@@ -624,8 +615,8 @@ configuration, and there are eight of those, not four).
 Not in the project file at all. `stdafx.h:32` and `:38`:
 
 ```cpp
-#include "../Msgcore/Platform/platform.h"   // Win32: passthrough to WinSock2/ws2tcpip/mswsock/atlstr
-#include "../Msgcore/Platform/mfcshim.h"    // Linux: CObject/CList/CMap/CString/ASSERT
+#include "../Msgcore/Platform/platform.h"   // Win32: passthrough to WinSock2/ws2tcpip/mswsock/windows
+#include "../Msgcore/Platform/mfcshim.h"    // Linux: __super, ASSERT
 ```
 
 An explicit relative path out of the project directory, on **both** platforms. Every TU includes
@@ -720,7 +711,7 @@ invisible under MSVC, which makes it native in C as well. It failed the first ti
 Linux was asked to include the shipped header — which had never happened before the install gate.
 
 What does **not** ship: the C++ headers, deliberately. Every one of them reaches `stdafx.h`, which
-reaches `..\Platform` and MFC, so installing them would publish a surface that cannot compile
+reaches `..\Platform`, so installing them would publish a surface that cannot compile
 outside this solution — and a header that cannot be included is worse than no header.
 
 `p2pplatform` appears nowhere in the install tree, and that is correct rather than an omission: it
@@ -1171,7 +1162,7 @@ Copyright 2000-2026 Ivyware Pty Ltd, Khrustal & Mann
 ```
 
 Some files in this repository are **not** covered by that licence — Microsoft project-template
-and wizard-generated files keep their own notices, and the MFC / Visual C++ runtime / Windows
+and wizard-generated files keep their own notices, and the Visual C++ runtime and Windows
 SDK components this library links against are licensed separately and are not bundled here.
 Since 3.13.0 a Windows x64 binary **does** carry OpenSSL's libcrypto (Apache-2.0), linked statically;
 its licence must travel with the binary, and `cmake --install` puts it there.

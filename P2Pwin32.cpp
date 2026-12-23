@@ -5414,49 +5414,42 @@ DispatchP2PeerMsg ( P2PeerTarget *pTarget, UINT nID, int nCode
 
       // Standard P2PeerMsg signature
       case P2PSig_Msg:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_Msg)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
 
       // Standard P2PeerMsg map casting signature
       case P2PSig_MsgMapcast:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_Msg)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
 
       // Catch P2PeerMsg exception signature
       case P2PSig_MsgCatch:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_MsgCatch)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
 
       // Reflected P2PeerMsg signature
       case P2PSig_MsgReflect:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_MsgCatch)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
 
       // Catch Reflected P2PeerMsg signature
       case P2PSig_MsgReflectCatch:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_MsgCatch)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
 
       // Ack P2PeerMsg signature
       case P2PSig_MsgAck:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_MsgCatch)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
 
       // Catch Ack P2PeerMsg signature
       case P2PSig_MsgAckCatch:
-        ASSERT(CN_COMMAND == 0);        // CN_COMMAND same as BN_CLICKED
         ASSERT(pvExtra /*== NULL*/);
         msgResult = (pTarget->*mmf.pfn_MsgCatch)(reinterpret_cast<P2PeerMsg*>(pvExtra));
         break;
