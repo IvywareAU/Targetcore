@@ -242,6 +242,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      msgcore_ref:
+        description: Ref of Msgcore (blank = its default branch), as in solution-build.yml.
+        required: false
+        default: ""
+        type: string
       unittests_ref:
         description: >-
           Ref of MscsUnitTests (blank = its default branch). solution-build.yml
@@ -417,6 +422,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: ${{ env.MSGCORE_REPO }}
+          ref: ${{ inputs.msgcore_ref }}
           token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
           path: mscs/Msgcore
       - name: Check out MscsUnitTests
@@ -597,6 +603,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: ${{ env.MSGCORE_REPO }}
+          ref: ${{ inputs.msgcore_ref }}
           token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
           path: mscs/Msgcore
       - name: Check out MscsUnitTests
@@ -750,6 +757,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: ${{ env.MSGCORE_REPO }}
+          ref: ${{ inputs.msgcore_ref }}
           token: ${{ secrets.MSCS_SOLUTION_TOKEN }}
           path: mscs/Msgcore
       - name: Check out MscsUnitTests
