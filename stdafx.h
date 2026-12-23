@@ -17,6 +17,9 @@
 
 // TODO: Added by LJM to minimise compiler warning
 #pragma warning(disable:4251)
+//  Two more that afx.h turned off: an exported class with a base that is not, and a
+//  static function that nothing calls
+#pragma warning(disable:4275 4505)
 //  A class object passed through "...", as in Format ( L"%s", str ). CString was one
 //  pointer and survived it. P2PString does not: write (LPCWSTR)str.
 #pragma warning(error:4840)
