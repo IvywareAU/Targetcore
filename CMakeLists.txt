@@ -595,6 +595,29 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# p2p_spawnpump -- SpawnPump() used to lose the thread handle when it returned 0.
+# spawn-check/spawn_pump.cpp says what it covers.
+# ---------------------------------------------------------------------------
+add_executable(p2p_spawnpump spawn-check/spawn_pump.cpp)
+target_compile_features(p2p_spawnpump PRIVATE cxx_std_23)
+target_include_directories(p2p_spawnpump PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+target_link_libraries(p2p_spawnpump PRIVATE targetcore msgcore)
+add_test(NAME p2p_spawnpump COMMAND p2p_spawnpump)
+set_tests_properties(p2p_spawnpump PROPERTIES TIMEOUT 120)
+if(WIN32)
+    target_compile_definitions(p2p_spawnpump PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
+    target_link_libraries(p2p_spawnpump PRIVATE
+        ws2_32 MsWsock Propsys comsuppw$<$<CONFIG:Debug>:d>)
+    # The DLLs are in their own build directories, not beside the program
+    set_tests_properties(p2p_spawnpump PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:msgcore>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
+else()
+    target_compile_options(p2p_spawnpump PRIVATE -fpermissive)
+endif()
+
+# ---------------------------------------------------------------------------
 # p2p_abisurface -- the covered C ABI is what the manifest says it is.
 #
 # The versioning policy (Stage 5 step 15) makes exactly one promise about this library:
