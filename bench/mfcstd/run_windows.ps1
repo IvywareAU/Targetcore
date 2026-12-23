@@ -137,7 +137,7 @@ if (-not $SkipBuild) {
 @for %%B in (mfcstd_bench perf_fanout msgcore_bench msgstore_bench) do @(
   cl /nologo /EHsc /MD /O2 /Zi /DNDEBUG /std:c++17 /DWIN32 /D_WINDOWS /D_CONSOLE /D_UNICODE /DUNICODE /D_AFXDLL ^
      /I"$U" /I"$U\perf" /I"$P4\$side\Msgcore" /I"$M\MsgcoreMFC" /I"$P4\$side\Targetcore" /Fo"$B\%%B.obj" /Fd"$B\%%B.pdb" "$U\perf\%%B.cpp" ^
-     /link /DEBUG /LIBPATH:"$Work\$side\lib" Msgcore.lib Targetcore.lib ws2_32.lib MsWsock.lib Propsys.lib comsuppw.lib /OUT:"$B\%%B.exe" > "$B\build_%%B.log" 2>&1
+     /link /DEBUG /LIBPATH:"$Work\$side\lib" Msgcore.lib Targetcore.lib ws2_32.lib MsWsock.lib Propsys.lib comsuppw.lib user32.lib ole32.lib oleaut32.lib advapi32.lib shell32.lib /OUT:"$B\%%B.exe" > "$B\build_%%B.log" 2>&1
   @if errorlevel 1 (echo BENCH BUILD FAILED: $side %%B & exit /b 1)
 )
 "@

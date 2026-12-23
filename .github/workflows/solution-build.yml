@@ -474,9 +474,10 @@ jobs:
   # The DLL that ships, from Targetcore(2026).vcxproj, against what 3.18.0 did:
   # exports, class sizes and log files. The windows job above builds with CMake
   # and runs the tests; it says nothing about the .vcxproj.
-  # The MFC and ATL report never fails on what it finds. Phase 5 adds -Enforce.
-  # Msgcore carries mfc_report.ps1 and baseline_common.ps1, so its half of a
-  # change to either has to land first.
+  # The image's MFC and ATL are hidden first, for the whole job, so this is also
+  # the build in a Visual Studio without them, static libraries included.
+  # Msgcore carries hide_mfc.ps1, mfc_report.ps1 and baseline_common.ps1, so its
+  # half of a change to any of them has to land first.
   # ---------------------------------------------------------------------------
   windows-vcxproj:
     needs: already-green
@@ -525,24 +526,36 @@ jobs:
           & $vcpkg install --triplet x64-windows-static-md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Hide MFC and ATL
+        run: ./src/Msgcore/tools/ci/hide_mfc.ps1
+
       # WDMSCS_LIB goes on the command line, already complete, as in
       # tools/nuget/build.ps1: a clone has no Directory.Build.props to finish it.
       - name: Build Msgcore and Targetcore
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -products * -property installationPath
           $lib = "$env:GITHUB_WORKSPACE\lib"
-          New-Item -ItemType Directory -Force $lib, src\Targetcore\out\deps | Out-Null
-          foreach ($name in 'Msgcore', 'Targetcore') {
+          foreach ($kind in '', 'Lib') {
             # The headers Targetcore opens, for the report below; see mfc_report.ps1
-            $env:_CL_ = if ($name -eq 'Targetcore') { "/sourceDependencies $env:GITHUB_WORKSPACE\src\Targetcore\out\deps" }
-            & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" "src\$name\$name(2026).vcxproj" /nologo /m:1 /nr:false /v:minimal `
-                /p:Configuration=${{ matrix.configuration }} /p:Platform=${{ matrix.platform }} "/p:WDMSCS_LIB=$lib"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $deps = "$env:GITHUB_WORKSPACE\src\Targetcore\out\deps$kind"
+            New-Item -ItemType Directory -Force "$lib$kind", $deps | Out-Null
+            foreach ($name in 'Msgcore', 'Targetcore') {
+              $env:_CL_ = if ($name -eq 'Targetcore') { "/sourceDependencies $deps" }
+              & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" "src\$name\$name(2026).vcxproj" /nologo /m:1 /nr:false /v:minimal `
+                  "/p:Configuration=${{ matrix.configuration }}$kind" /p:Platform=${{ matrix.platform }} "/p:WDMSCS_LIB=$lib$kind"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
           }
 
-      - name: What still comes from MFC and ATL
+      - name: Nothing comes from MFC or ATL (static library)
         run: >
-          ./src/Msgcore/tools/ci/mfc_report.ps1
+          ./src/Msgcore/tools/ci/mfc_report.ps1 -Enforce
+          -Name 'Targetcore ${{ matrix.configuration }}Lib|${{ matrix.platform }}'
+          -Deps src\Targetcore\out\depsLib
+
+      - name: Nothing comes from MFC or ATL (DLL)
+        run: >
+          ./src/Msgcore/tools/ci/mfc_report.ps1 -Enforce
           -Name 'Targetcore ${{ matrix.configuration }}|${{ matrix.platform }}'
           -Deps src\Targetcore\out\deps
           -Rc src\Targetcore\Targetcore.rc

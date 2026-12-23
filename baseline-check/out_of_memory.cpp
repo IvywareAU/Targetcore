@@ -17,7 +17,7 @@
 //  out_of_memory.cpp - MsgexceptionLog and a pump thread when memory runs out
 //  NOTES: The same method as tests/out_of_memory.cpp in Msgcore, which covers
 //         loading, saving and Msgcore's own logging: every allocation is made
-//         to fail in turn, throwing each of the two exception types
+//         to fail in turn
 //       : These are the two places in this library that use the
 //         catch_pCException_... macros, and what they lead to
 //       : The pump runs on a thread of its own, and allocations are counted per
@@ -33,11 +33,8 @@
 
 #include <exception>
 #include <filesystem>
+#include <shlobj.h>            // SHGetKnownFolderPath
 #include <memory>
-
-#ifdef _WIN32
-CWinApp theApp;
-#endif
 
 namespace fs = std::filesystem;
 using namespace alloc_failure;
@@ -142,17 +139,15 @@ TestPump ( P2PeerHub& oHub )
 }
 
 static bool
-ThrowsKind ( Kind eKind )
+ThrowsBadAlloc ( )
 {
-    SetKind ( eKind );
     const char *pszGot = "nothing";
     Arm ( 1, true );
     try                         { P2PeerMsg32 oMsg ( L"A", L"B", L"C", L"D", (P2Psize_t)(2*sizeof(wchar_t)) ); }
-    catch ( CMemoryException * ){ pszGot = Name ( Kind_MfcPointer ); }
     catch ( std::bad_alloc& )   { pszGot = Name ( Kind_BadAlloc ); }
     catch ( ... )               { pszGot = "something else"; }
     const long nFailed = Disarm ( );
-    const bool bRight = nFailed && !strcmp ( pszGot, Name ( eKind ) );
+    const bool bRight = nFailed && !strcmp ( pszGot, Name ( Kind_BadAlloc ) );
     printf ( "  %s  a failed new in the library throws %s\n", bRight ? "ok  " : "FAIL", pszGot );
     return bRight;
 }
@@ -160,10 +155,6 @@ ThrowsKind ( Kind eKind )
 int
 main ( )
 {
-#ifdef _WIN32
-    if ( !AfxWinInit ( ::GetModuleHandle(NULL), NULL, ::GetCommandLine(), 0 ) )
-      return 2;
-#endif
     AssertsToStderr ( );
     std::set_terminate ( OnTerminate );
     P2Pevent::ForceTextOutput ( true );
@@ -173,13 +164,10 @@ main ( )
       return 1;
     }
     //  Before there are other threads, which would disturb the count of live blocks
-    for ( const Kind eKind : { Kind_MfcPointer, Kind_BadAlloc } )
-    {
-      if ( ThrowsKind ( eKind ) )
-        TestLog ( );
-      else
-        alloc_failure::s_nBad++;
-    }
+    if ( ThrowsBadAlloc ( ) )
+      TestLog ( );
+    else
+      alloc_failure::s_nBad++;
     if ( !StartupP2Pmsg ( 8 ) )
     {
       printf ( "SETUP: StartupP2Pmsg() failed\n" );
@@ -196,11 +184,7 @@ main ( )
         printf ( "SETUP: SpawnHub() failed\n" );
         return 2;
       }
-      for ( const Kind eKind : { Kind_MfcPointer, Kind_BadAlloc } )
-      {
-        SetKind ( eKind );
-        TestPump ( oHub );
-      }
+      TestPump ( oHub );
       oHub.CloseHub ( );
       WaitForSingleObject ( hHub, 5000 );
       CloseHandle ( hHub );

@@ -118,12 +118,14 @@ typedef enum
 //         of P2PeerCon objects
 //       : Manages private interactions between P2PeerHub, P2PeerCon
 //         objects and the P2Pmsg pump
-class Targetcore_EXT P2PeerConPlc : public CObject
+class Targetcore_EXT P2PeerConPlc
 {
     // Constructors and destructor
     public:
-        DECLARE_DYNCREATE(P2PeerConPlc)
         P2PeerConPlc ( );
+        P2PeerConPlc ( const P2PeerConPlc& ) = delete;
+      P2PeerConPlc&
+        operator = ( const P2PeerConPlc& ) = delete;
       virtual
        ~P2PeerConPlc ( );
         P2PconID  m_nP2PconID;
@@ -148,7 +150,7 @@ class Targetcore_EXT P2PeerConPlc : public CObject
 
     // Troubleshooting
     public:
-      void
+      virtual void
         AssertValid ( ) const;
 
     // Properties
@@ -219,7 +221,6 @@ class Targetcore_EXT P2PeerCon : public P2PeerConPlc
 
     // Constructors, destructors and factories
     public:
-        DECLARE_DYNCREATE(P2PeerCon)
         P2PeerCon ( );
         P2PeerCon ( P2PaddrSTR pThatP2PaddrSTR
                   , P2Peerio   *pP2Peerio = 0 );

@@ -21,20 +21,17 @@
 //  pointer and survived it. P2PString does not: write (LPCWSTR)str.
 #pragma warning(error:4840)
 
-#include <afx.h>
-#include <afxwin.h>
-#include <comutil.h>
-
-#ifndef _AFX_NO_OLE_SUPPORT
-#include <afxole.h>         // MFC OLE classes
-#include <afxodlgs.h>       // MFC OLE dialog classes
-#include <afxdisp.h>        // MFC Automation classes
-#endif // _AFX_NO_OLE_SUPPORT
+//  WinSock2.h has to come before windows.h, which otherwise brings in the old
+//  winsock.h
+#include <WinSock2.h>
+#include <windows.h>
+#include <ole2.h>
+#include <comdef.h>
 #endif // _WIN32
 
 // Linux port: the Win32 socket/IOCP/file surface is routed through the platform
 // shim layer. On _WIN32 platform.h is pure pass-through (WinSock2/ws2tcpip/mswsock/
-// windows + atlstr), so the Windows build is unchanged.
+// windows), so the Windows build is unchanged.
 //
 // The shim layer lives in the Msgcore repository, at Msgcore/Platform/. It was its
 // own repository until 2026-09-03; that one is retired, and this is the only copy.
@@ -54,10 +51,7 @@
 // would need gen_wincompat.sh to emit forwarders into two trees.
 #include "../Msgcore/Platform/platform.h"
 
-#ifdef _WIN32
-#include <AfxMt.h>                     // Multi-tasking
-#include <AfxTempl.h>                  // Templates
-#else
+#ifndef _WIN32
 #include "../Msgcore/Platform/mfcshim.h"   // CObject and ASSERT on Linux
 #endif // _WIN32
 
@@ -74,14 +68,3 @@
 #endif
 #include <string>
 #include <iostream>
-
-//
-//  P2Peer Visual Studio 2002, 2005, 2008 langauge extensions to faciltate
-//  backwards compatiblity for VS2010+
-//  NOTES: VS2002, 2005, 2008 release requirement, may be dropped from
-//         subsequent code base and VS2010+ implementations
-#ifdef _WIN32
-#if _MFC_VER <= 0x0999
-#define   nullptr NULL
-#endif
-#endif // _WIN32

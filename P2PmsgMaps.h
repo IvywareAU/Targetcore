@@ -37,6 +37,13 @@
 //         : Subsequent definition introduced to P2Peer<Sys, Con, Msg>_MAP's
 //           to facilitate a common code base between pre-VS2005 and
 //           post-VS2005 implementations.  Both styles accomodated.
+//  One definition of a map out of the many that a header can bring in
+#ifdef _MSC_VER
+  #define P2P_COMDAT __declspec(selectany)
+#else
+  #define P2P_COMDAT __attribute__((weak))
+#endif
+
 #ifndef  PTM_WARNING_DISABLE
   #define PTM_WARNING_DISABLE
   #define PTM_WARNING_RESTORE
@@ -192,9 +199,9 @@ theClass::GetP2PeerMsgMap() const \
 LPCTSTR \
 theClass::GetThisClassName() const \
 { return _U(#theClass); } \
-AFX_COMDAT const P2P_MSGMAP theClass::P2PeerMsgMap \
+P2P_COMDAT const P2P_MSGMAP theClass::P2PeerMsgMap \
    = { &baseClass::P2PeerMsgMap, &theClass::_P2PeerMsgEntries[0] }; \
-AFX_COMDAT const P2P_MSGMAP_ENTRY theClass::_P2PeerMsgEntries[] \
+P2P_COMDAT const P2P_MSGMAP_ENTRY theClass::_P2PeerMsgEntries[] \
    = { \
 
 #define END_P2PeerMsg_MAP() \
@@ -214,7 +221,7 @@ theClass::GetP2PeerMsgMap() const \
 LPCTSTR \
 theClass::GetThisClassName() const \
 { return _U(#theClass); } \
-AFX_COMDAT const P2P_MSGMAP theClass::P2PeerMsgMap \
+P2P_COMDAT const P2P_MSGMAP theClass::P2PeerMsgMap \
    = { &baseClass::P2PeerMsgMap, theClass::_P2PeerMsgEntriesFn() }; \
 const P2P_MSGMAP_ENTRY* theClass::_P2PeerMsgEntriesFn() \
 { \
@@ -309,9 +316,9 @@ PTM_WARNING_DISABLE \
 const P2P_SNKMAP* \
 theClass::GetP2PeerSnkMap() const \
 { return &theClass::P2PeerSnkMap; } \
-AFX_COMDAT const P2P_SNKMAP theClass::P2PeerSnkMap \
+P2P_COMDAT const P2P_SNKMAP theClass::P2PeerSnkMap \
    = { &baseClass::P2PeerSnkMap, &theClass::_P2PeerSnkEntries[0] }; \
-AFX_COMDAT const P2P_SNKMAP_ENTRY theClass::_P2PeerSnkEntries[] \
+P2P_COMDAT const P2P_SNKMAP_ENTRY theClass::_P2PeerSnkEntries[] \
    = { \
 
 #define END_P2PeerSnk_MAP() \
@@ -324,7 +331,7 @@ PTM_WARNING_DISABLE \
 const P2P_SNKMAP* \
 theClass::GetP2PeerSnkMap() const \
 { return &theClass::P2PeerSnkMap; } \
-AFX_COMDAT const P2P_SNKMAP theClass::P2PeerSnkMap \
+P2P_COMDAT const P2P_SNKMAP theClass::P2PeerSnkMap \
    = { &baseClass::P2PeerSnkMap, theClass::_P2PeerSnkEntriesFn() }; \
 const P2P_SNKMAP_ENTRY* theClass::_P2PeerSnkEntriesFn() \
 { \
@@ -399,9 +406,9 @@ PTM_WARNING_DISABLE \
 const P2P_SYSMAP* \
 theClass::GetP2PeerSysMap() const \
 { return &theClass::P2PeerSysMap; } \
-AFX_COMDAT const P2P_SYSMAP theClass::P2PeerSysMap \
+P2P_COMDAT const P2P_SYSMAP theClass::P2PeerSysMap \
    = { &baseClass::P2PeerSysMap, &theClass::_P2PeerSysEntries[0] }; \
-AFX_COMDAT const P2P_SYSMAP_ENTRY theClass::_P2PeerSysEntries[] \
+P2P_COMDAT const P2P_SYSMAP_ENTRY theClass::_P2PeerSysEntries[] \
    = { \
 
 #define END_P2PeerSys_MAP() \
@@ -415,7 +422,7 @@ PTM_WARNING_DISABLE \
 const P2P_SYSMAP* \
 theClass::GetP2PeerSysMap() const \
 { return &theClass::P2PeerSysMap; } \
-AFX_COMDAT const P2P_SYSMAP theClass::P2PeerSysMap \
+P2P_COMDAT const P2P_SYSMAP theClass::P2PeerSysMap \
    = { &baseClass::P2PeerSysMap, theClass::_P2PeerSysEntriesFn() }; \
 const P2P_SYSMAP_ENTRY* theClass::_P2PeerSysEntriesFn() \
 { \
@@ -524,9 +531,9 @@ PTM_WARNING_DISABLE \
 const P2P_CONMAP* \
 theClass::GetP2PeerConMap() const \
 { return &theClass::P2PeerConMap; } \
-AFX_COMDAT const P2P_CONMAP theClass::P2PeerConMap \
+P2P_COMDAT const P2P_CONMAP theClass::P2PeerConMap \
    = { &baseClass::P2PeerConMap, &theClass::_P2PeerConEntries[0] }; \
-AFX_COMDAT const P2P_CONMAP_ENTRY theClass::_P2PeerConEntries[] \
+P2P_COMDAT const P2P_CONMAP_ENTRY theClass::_P2PeerConEntries[] \
    = { \
 
 #define END_P2PeerCon_MAP() \
@@ -540,7 +547,7 @@ PTM_WARNING_DISABLE \
 const P2P_CONMAP* \
 theClass::GetP2PeerConMap() const \
 { return &theClass::P2PeerConMap; } \
-AFX_COMDAT const P2P_CONMAP theClass::P2PeerConMap \
+P2P_COMDAT const P2P_CONMAP theClass::P2PeerConMap \
    = { &baseClass::P2PeerConMap, theClass::_P2PeerConEntriesFn() }; \
 const P2P_CONMAP_ENTRY* theClass::_P2PeerConEntriesFn() \
 { \

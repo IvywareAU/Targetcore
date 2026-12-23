@@ -20,6 +20,7 @@
 #pragma once
 #include <vector>   // P2Padomain::m_vDomains
 #include "Targetcore.h"
+#include "Msgcore.h"   // P2PString, ASSERT
 
 //
 //  Targetcore data types

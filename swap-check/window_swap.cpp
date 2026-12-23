@@ -19,10 +19,8 @@
 //
 //  NOTES: The call read AfxGetApp()->m_nThreadID. AfxGetApp() is null here, so
 //         on Windows it crashed (0xC0000005) for a valid window too
-//       : Until phase 5 of the MFC removal the library's headers bring in MFC
-//         and this links to it. What it leaves out is the CWinApp, which it
-//         checks. The unit suite cannot stand in for it, as its TestFramework.cpp
-//         has one
+//       : Neither this nor the library has MFC. The unit suite cannot stand in
+//         for it, as its TestFramework.cpp has a CWinApp
 //       : Two swaps, both from a handler on the hub's thread to this one:
 //           window.. Posted to a window, whose procedure hands it to
 //                    CWnd_OnP2PeerTarget(). Windows only, as PostMessage is a
@@ -172,13 +170,6 @@ main ( )
       _CrtSetReportMode ( nType, _CRTDBG_MODE_FILE );
       _CrtSetReportFile ( nType, _CRTDBG_FILE_STDERR );
     }
-#ifdef __AFXWIN_H__
-    if ( AfxGetApp() )
-    {
-      printf ( "SETUP: this program has an MFC application object\n" );
-      return 2;
-    }
-#endif
 #endif
     if ( !StartupP2Pmsg ( 8 ) )
     {
