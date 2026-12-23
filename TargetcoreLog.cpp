@@ -77,14 +77,12 @@ CString      g_strDebuglogFilePrefix;
 BOOL         g_bLogEnd = FALSE;
 //int          g_nDebuglogFD      = -1;
 //int          m_nLogentries =  0;
-COleDateTime m_dtStartup;
 
 //
 //  VMSevents thread life cycle management functions
 //  NOTES: Forms the basis upon which all VMSevents are posted throughout
 //         to FreedomVMS applications and DLL's
 // 
-CMutex g_hVMSeventsMutex;
 //  NOTES: The per-thread VMSevent map (CMap<DWORD,…,VMSevent*>) and the
 //         VMSenque queue (CList<VMSenque*>) that stood here, with the two
 //         structs only they used, were never read or written: removed in
