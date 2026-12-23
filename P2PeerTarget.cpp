@@ -26,6 +26,8 @@
 
 #include "Msgexception.h"
 
+#include <atomic>
+
 //
 //  Construction and destruction
 //
@@ -113,6 +115,14 @@ typedef struct
     RUN_PUMP      pfnRunPump;
 } P2PumpContext;
 
+//  The pump id is the caller's plain DWORD. The pump's thread clears it at the end
+//  while SpawnPump() may be reading it, so both go through std::atomic_ref, as
+//  the hub id does (refer LoadHubID in P2PeerHub.cpp)
+static inline P2PumpID LoadPumpID ( P2PumpID& r )
+{ return std::atomic_ref<P2PumpID>(r).load(std::memory_order_acquire); }
+static inline void     StorePumpID ( P2PumpID& r, P2PumpID v )
+{ std::atomic_ref<P2PumpID>(r).store(v, std::memory_order_release); }
+
 //
 //  Creates P2PmsgPump and commences pumping
 //  NOTES: Thread processing may be stopped via Close()
@@ -160,18 +170,28 @@ P2PeerTarget::SpawnPump ( LPTHREAD_START_ROUTINE pfnThreadProc
 
     // Confirm operation
     // NOTES: Contracted for P2PmsgPump operation upon return
+    //      : Returning 0 leaves the caller no handle to close, so it is closed
+    //        here. A pump that ends at once can take either exit
     DWORD dwExitCode;
     UINT  uSpins = 0;
-    while ( !P2PmsgPumpExists(*pnP2PumpID) )
+    while ( !P2PmsgPumpExists(LoadPumpID(*pnP2PumpID)) )
     {
       if ( !GetExitCodeThread(hThread,&dwExitCode)                ||
                                        dwExitCode != STILL_ACTIVE    )
+      {
+        CloseHandle ( hThread );
         return 0;                      // Operational failure
+      }
       YieldForP2PmsgPump ( uSpins );   // Yield (escalating - see header)
+    }
+    if ( !P2PmsgPumpExists(LoadPumpID(*pnP2PumpID)) )
+    {
+      CloseHandle ( hThread );
+      return 0;
     }
 
     // Tidy up and
-    return P2PmsgPumpExists(*pnP2PumpID) ? hThread : 0;
+    return hThread;
 }
 
 //
@@ -230,7 +250,7 @@ P2PeerTarget::ProcPump ( void *pvContext )
       catch_pCException_Cancel
       catch_ALL_Cancel
       if ( pnPumpID && *pnPumpID == GetCurrentThreadId() )
-        *pnPumpID = 0;                 // Flags pump closure
+        StorePumpID ( *pnPumpID, 0 );  // Flags pump closure
       CloseP2PmsgPump ( );
     }
     // Exceptions

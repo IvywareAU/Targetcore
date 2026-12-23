@@ -343,22 +343,33 @@ P2PeerHub::SpawnHub ( LPTHREAD_START_ROUTINE pfnThreadProc
     //  The pump thread's id, kept so CloseHub can refuse to wait for ITSELF.
     //  Taken from the DWORD CreateThread just wrote rather than from
     //  m_nHubID later on, because the thread stores 0 there as its last act.
-    m_nHubThreadID = (DWORD)m_nHubID;
+    m_nHubThreadID = (DWORD)LoadHubID(m_nHubID);
 
     // Confirm operation
     // NOTES: Contracted for P2PmsgHub operation upon return
+    //      : Returning 0 leaves the caller no handle to close, so it is closed
+    //        here. A hub that ends at once can take either exit
     DWORD dwExitCode;
     UINT  uSpins = 0;
     while ( !P2PmsgHubExists(LoadHubID(m_nHubID)) )
     {
       if ( !GetExitCodeThread(hThread,&dwExitCode)                ||
                                        dwExitCode != STILL_ACTIVE    )
+      {
+        CloseHandle ( hThread );
         return 0;                      // Operational failure
+      }
       YieldForP2PmsgPump ( uSpins );   // Yield (escalating - see header)
     }
 
+    if ( !P2PmsgHubExists(LoadHubID(m_nHubID)) )
+    {
+      CloseHandle ( hThread );
+      return 0;
+    }
+
     // Tidy up and
-    return P2PmsgHubExists(LoadHubID(m_nHubID)) ? hThread : 0;
+    return hThread;
 }
 
 //
