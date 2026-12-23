@@ -49,7 +49,7 @@
 #                   login/seal core is compiled and its own KATs and refusal
 #                   paths are executed. OpenSSL backend only -- the CNG backend
 #                   cannot be built standalone (P2PCngCrypto.cpp includes
-#                   stdafx.h, which reaches ../Msgcore/Platform and MFC), so this proves
+#                   stdafx.h, which reaches ../Msgcore/Platform), so this proves
 #                   nothing about Windows and nothing about whether the two
 #                   backends agree on the wire.
 #

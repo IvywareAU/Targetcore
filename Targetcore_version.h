@@ -58,6 +58,31 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.0.0.0, a MAJOR on 3.18.0; released with Msgcore 5.0.0, which it needs and
+//  asks for at compile time. The flat C API and every wire format are unchanged.
+//  MAJOR for the C++ classes: their signatures, exports and sizes change, so every
+//  C++ consumer has to be rebuilt.
+//
+//  NO MFC AND NO ATL. Targetcore builds in a Visual Studio without them, and
+//  Targetcore.dll does not import mfc140u.dll. CI hides the atlmfc folder before
+//  it builds, and fails on any MFC or ATL import or header.
+//
+//  P2PString REPLACES CString, std::tm replaces COleDateTime in MsgexceptionLog, and
+//  P2PeerConPlc has no base class where it had CObject. dllmain.cpp is gone, and
+//  with it P2PresourceState and MANAGE_RESOURCE_STATE. An MFC program that assigns
+//  a returned string to a CString that exists writes .GetString ( );
+//  Msgcore_version.h has the reason.
+//
+//  FIXED: P2PeerContextSwap ( HWND, UINT ) read AfxGetApp ( ), which is null in a
+//  program with no MFC application object (p2p_windowswap). SpawnPump and SpawnHub
+//  left a thread handle open when they returned 0, and raced on the pump id
+//  (p2p_spawnpump). A pump thread that runs out of memory is taken off record, so
+//  ClosePump does not wait for it for ever (baseline-check/out_of_memory.cpp).
+//
+//  THE PUMP AND HUB LOCKS HAVE A CACHE LINE EACH. They shared one.
+//
+//  BELOW IS THE 3.18.0 RATIONALE.
+//
 //  3.18.0.0, a MINOR on 3.17.0; needs Msgcore 4.2.0 (msgcore_field_from_object),
 //  and says so at compile time. The flat C ABI grows by two functions; nothing
 //  on it is removed or changed. Message image unchanged.
@@ -1058,25 +1083,25 @@
 //  size, 2 addressing, 6 endian sentinel), so a peer meeting a re-laid-out
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
-#define TARGETCORE_VERSION_MAJOR  3
-#define TARGETCORE_VERSION_MINOR  18
+#define TARGETCORE_VERSION_MAJOR  4
+#define TARGETCORE_VERSION_MINOR  0
 #define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 3,18,0,0
+#define TARGETCORE_VERSION_COMMAS 4,0,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "3.18.0.0"
+#define TARGETCORE_VERSION_STRING "4.0.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x03120000 is 3.18.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x04000000 is 4.0.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x03120000
+#define TARGETCORE_VERSION_HEX    0x04000000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1092,7 +1117,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"3.18.0.0"
+#define TARGETCORE_VERSION_STRINGW L"4.0.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

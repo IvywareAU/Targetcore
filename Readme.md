@@ -419,8 +419,8 @@ Since 4.0.0 Targetcore uses neither MFC nor ATL on Windows, like Msgcore 5.0.0, 
 builds in a Visual Studio that was installed without them, and `Targetcore.dll` loads without
 `mfc140u.dll`.
 
-- **Strings.** The C++ API uses `P2PString`, where it had `CString`. Msgcore's Readme says what that
-  means for an MFC program.
+- **Strings.** The C++ API uses `P2PString`, where it had `CString`. The
+  [release notes](RELEASE_NOTES.md) for 4.0.0 say what that means for an MFC program.
 - **Connections.** `P2PeerConPlc` no longer derives from `CObject`, so `P2PeerCon` classes have no
   `CRuntimeClass` and `DECLARE_DYNCREATE` cannot name them as a base.
 - **Resources.** `P2PresourceState` and `MANAGE_RESOURCE_STATE` are gone from `Targetcore.h`. Nothing
@@ -859,10 +859,10 @@ The item and index names, and the limits, are copied from TargetFacade's
 
 ### Reporting the version
 
-The current release is **3.17.0** (tag `v3.17.0`); what changed in each release from 3.4.6 on is
+The current release is **4.0.0** (tag `v4.0.0`); what changed in each release from 3.4.6 on is
 in [RELEASE_NOTES.md](RELEASE_NOTES.md), and what the number *promises* is written down. The
 short form is that
-the flat C ABI — 107 symbols, enumerated and gated — is the covered surface, the C++ classes
+the flat C ABI — 109 symbols, enumerated and gated — is the covered surface, the C++ classes
 are not, and each wire format versions on its own byte. The major does **not** cover the packed
 message image, which carries no version field at all.
 
