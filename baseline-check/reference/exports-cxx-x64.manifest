@@ -345,7 +345,7 @@
 ?GetIFTrace@P2Peerio@@QEAA_NXZ
 ?GetIFmask@P2Peerio@@QEAAKXZ
 ?GetLinkPolicy@P2PeerHub@@QEAA?AW4P2PeerLinkPolicy_e@@W4P2PeerConTrust_e@@@Z
-?GetListenAddress@P2PeerConWsa@@QEBAAEBV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@XZ
+?GetListenAddress@P2PeerConWsa@@QEBAAEBVP2PString@@XZ
 ?GetListenScope@P2PeerConWsa@@QEBA?AW4P2PeerConScope_e@@XZ
 ?GetLoginDeadline@P2PeerCon@@QEBA_JXZ
 ?GetMaxAccepted@P2PeerCon@@QEBAJXZ
@@ -548,10 +548,10 @@
 ?LoadPublicKey@p2pcng@@YA?AW4IdResult@1@PEBDAEAVEcdsaP256@1@@Z
 ?LoadRevocationList@p2pcng@@YA?AW4IdResult@1@PEBDP6AXPEAXPEBE_J@Z1@Z
 ?LogfileClose@MsgexceptionLog@@IEAAHXZ
-?LogfileOpen@MsgexceptionLog@@IEAAHAEAVCOleDateTime@ATL@@@Z
+?LogfileOpen@MsgexceptionLog@@IEAAHAEBUtm@@@Z
 ?LogfileP2PeventCB@MsgexceptionLog@@QEAAXPEAVP2Pevent@@@Z
-?LogfileRollover@MsgexceptionLog@@IEAAHAEAVCOleDateTime@ATL@@@Z
-?LogfileWrite@MsgexceptionLog@@IEAAHHAEAV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@@Z
+?LogfileRollover@MsgexceptionLog@@IEAAHAEBUtm@@@Z
+?LogfileWrite@MsgexceptionLog@@IEAAHHAEBVP2PString@@@Z
 ?Login@P2PeerCon@@UEAAXPEB_WPEBXI@Z
 ?LoginAck@P2PeerCon@@UEAAHAEBVP2Paddr@@PEBXI@Z
 ?LoginSend@P2PeerCon@@IEAAXPEBXI@Z
@@ -979,11 +979,11 @@
 ?UnparkRecv@P2PeerioDmx@@QEAA_NJ@Z
 ?UnwrapFactory@P2PeerMsg@@QEAAPEAV1@XZ
 ?VNetMountOut@P2PeerCon@@IEAA_NPEAVP2PeerMsg@@@Z
-?VNetWireDst@P2PeerCon@@IEBA?AV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@PEB_W@Z
-?VNetWireSrc@P2PeerCon@@IEBA?AV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@PEB_W@Z
+?VNetWireDst@P2PeerCon@@IEBA?AVP2PString@@PEB_W@Z
+?VNetWireSrc@P2PeerCon@@IEBA?AVP2PString@@PEB_W@Z
 ?Verify@EcdsaP256@p2pcng@@QEAA_NPEBE_KQEBE@Z
 ?VerifyRelay@P2PeerHub@@QEAA?AW4AuthResult@p2pauth@@PEB_W00PEBX_KPEBE2PEA_W2PEAJ@Z
-?WSA_GetHostName@@YA?AV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@XZ
+?WSA_GetHostName@@YA?AVP2PString@@XZ
 ?WaitForP2Pmsg@@YAKK@Z
 ?WaiveEndToEndInProcess@P2PeerHub@@QEAAX_N@Z
 ?WaivedBodyLeavesProcess@P2PeerCon@@IEAA_NPEAVP2PeerMsg@@@Z
