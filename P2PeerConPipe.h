@@ -120,6 +120,11 @@ class Targetcore_EXT P2PeerConPipe : public P2PeerCon
         OnAccept  ( CP2Paddress oThatP2Paddr );
       virtual bool
           Connect ( );
+      // NOTES: A pipe client that was left with the default restart delay
+      //        dials again sooner than the 20 s a TCP client waits.  Refer
+      //        the definition
+      virtual P2Pmsecs_t
+          Restart ( P2Pmsecs_t uiMsecDelay = 0 );
       virtual void
           Close   ( );
       virtual BOOL
@@ -207,5 +212,19 @@ class Targetcore_EXT P2PeerConPipe : public P2PeerCon
       //        would refuse the transport's own pipe - so it is not passed,
       //        and the fact rests on the sibling instead
       bool                  m_bPipeRearm;
+
+    // Reconnection, CLIENT only
+    // NOTES: What the last Connect() or Drop() learnt about when to dial
+    //        again.  Written and read on the pump that owns the connection
+    private:
+      void
+        PlanRetry ( DWORD dwConnectErr );
+      bool
+        PlanBusyRetry ( ULONGLONG ullSpellMs );
+
+      P2Pmsecs_t            m_uRetryMs;        // 0: the delay asked for
+      bool                  m_bRetryQuiet;     // this failure is not news
+      bool                  m_bAbsentReported; // "no such pipe" was shown
+      ULONGLONG             m_ullBusySince;    // 0: not in a busy spell
 };
 

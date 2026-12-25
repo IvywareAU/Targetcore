@@ -249,6 +249,60 @@ int main(void)
         p2peerhub_destroy(hHub);
     }
 
+    /* 4. Two hubs joined by a named pipe (4.1.0): the transport opens, both ends
+     *    log in, and a message crosses it. No keys are needed because each hub is
+     *    limited to links that stay on this machine and lets those skip the login
+     *    signature -- the recipe tools/nuget/README.md gives. */
+    printf("[4] Targetcore named pipe\n");
+    {
+        P2PeerHubHandle hServer = p2peerhub_create_u8("Install.Server");
+        P2PeerHubHandle hClient = p2peerhub_create_u8("Install.Client");
+        P2PeerHubHandle ahHub[2];
+        char            szPipe[96];
+        clock_t         tStart, tPost;
+        int             i;
+
+        /* Two builds of this probe may run at once, so the name is not fixed. */
+        sprintf(szPipe, "\\\\.\\pipe\\install-check-%lu-%lu",
+                (unsigned long)time(NULL), (unsigned long)((size_t)hServer >> 4));
+
+        ahHub[0] = hServer;
+        ahHub[1] = hClient;
+        memset(&oCap, 0, sizeof oCap);
+        check(p2peerhub_set_sink_u8(hServer, sink_probe, &oCap) == 1, "server sink registered");
+        for (i = 0; i < 2; ++i)
+        {
+            p2peerhub_set_link_policy(ahHub[i], 1, 1);          /* local: open      */
+            p2peerhub_set_link_policy(ahHub[i], 2, 1);          /* in-process: open */
+            p2peerhub_require_trust_at_least(ahHub[i], 1);      /* and nothing else */
+            check(p2peerhub_spawn_hub(ahHub[i]) != NULL, "a local-only hub starts without keys");
+        }
+        check(p2peerconpipe_client_factory_u8("Install.Server", "\\\\host\\pipe\\x") == NULL,
+              "a pipe on another machine is refused");
+        check(p2peerhub_post_con(hServer, p2peerconpipe_service_factory_u8("Install.*", szPipe), 0) == 1,
+              "the server hub took the pipe service");
+        check(p2peerhub_post_con(hClient, p2peerconpipe_client_factory_u8("Install.Server", szPipe), 0) == 1,
+              "the client hub took the pipe client");
+
+        /* A message posted before the login is through has nowhere to go, so ask
+         * again until one arrives. */
+        tStart = tPost = clock();
+        while (oCap.nCalls == 0 && (double)(clock() - tStart) / (double)CLOCKS_PER_SEC < 10.0)
+        {
+            if ((double)(clock() - tPost) / (double)CLOCKS_PER_SEC < 0.1) continue;
+            tPost = clock();
+            p2peerhub_post_msg(hClient, p2peermsg_create_full_u8("Install.Client", "Install.Server",
+                                                                 "PipeProbe", szPayload, cbPayload));
+        }
+        check(oCap.nCalls > 0, "a message crossed the pipe within 10 s");
+        check_str(oCap.szSrc, "Install.Client", "pipe message source address");
+        check_str(oCap.szId,  "PipeProbe",      "pipe message id");
+        check(oCap.cbData == (long)cbPayload,   "pipe message payload size");
+
+        p2peerhub_destroy(hClient);
+        p2peerhub_destroy(hServer);
+    }
+
     targetcore_cleanup();
 
     if (g_failures)

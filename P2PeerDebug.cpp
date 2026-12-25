@@ -2146,7 +2146,8 @@ P2PdbgStartup ( )
         pSvc->SetListenScope ( P2PeerConScope_Address, sBind.c_str ( ) );
       if ( !g_pHub->PostP2PeerCon ( pSvc ) )
       {
-        delete pSvc;
+        //  pSvc is already gone: a refused connection is destroyed by the
+        //  post.  Deleting it here freed it twice, until 4.1.0
         NotStarted ( "the service connection was refused by the hub" );
         TearDown ( );
         return;

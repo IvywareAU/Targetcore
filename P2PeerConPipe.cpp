@@ -22,6 +22,8 @@
 #include "P2PeerConPipe.h"
 #include "P2Pwin32.h"
 #include <mutex>
+#include <cerrno>
+#include <chrono>
 
 //  Internal to this DLL, refer P2PeerCon.cpp
 std::mutex& ThatAddrLock ( const P2PeerCon* pCon );
@@ -83,7 +85,11 @@ static LPCTSTR kPipeSddlOwner = _T("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)");
 //         below as well, and both must be true.  The name is what this end
 //         asked for; the handle is what it got
 //
-static bool
+//       : NOT static since 4.1.0: the flat C API asks the same question before
+//         it makes a connection at all (Targetcore_c.cpp), and two copies of a
+//         security check drift.  Internal to this DLL, declared in no header
+//
+bool
 P2PeerConPipenameIsLocal ( LPCTSTR pszName )
 {
     if ( pszName == 0 || *pszName == 0 )
@@ -128,6 +134,17 @@ P2PeerConPipeHandleIsLocal ( HANDLE hPipe )
     ULONG ulServerPid = 0;
     return GetNamedPipeServerProcessId ( hPipe, &ulServerPid ) ? true : false;
 }
+#endif
+
+//
+//  When a CLIENT dials again, refer P2PeerConPipe::PlanRetry()
+//
+static const P2Pmsecs_t kPipeAbsentRetryMs  = 1000;
+static const P2Pmsecs_t kPipeBusyRetryMinMs = 20;
+static const P2Pmsecs_t kPipeBusyRetryMaxMs = 200;
+static const ULONGLONG  kPipeBusySpellMs    = 10000;
+#ifndef _WIN32
+static const ULONGLONG  kPipeGapSpellMs     = 1000;
 #endif
 
 ///////////////////////////////////////////////////////////////////////
@@ -196,6 +213,12 @@ P2PeerConPipe::RenderThisSafe()
     m_ePipeAccess = P2PeerConPipeAccess_Owner;
     m_bPipeLocal  = false;
     m_bPipeRearm  = false;
+
+    // Reconnection
+    m_uRetryMs        = 0;
+    m_bRetryQuiet     = false;
+    m_bAbsentReported = false;
+    m_ullBusySince    = 0;
 }
 
 P2PeerConPipe*
@@ -345,6 +368,38 @@ P2PeerConPipe::AcceptSpawn ( P2PeerCon *pConSpawn )
 void
 P2PeerConPipe::Drop ( P2Pevent *pEVENT )
 {
+    // Reconnection
+    // NOTES: A client that WAS logged in has lost its server, most likely to
+    //        a restart, so it starts looking for the new one straight away.
+    //        One dropped BEFORE it logged in was turned away - the accept cap,
+    //        a failed authentication - and keeps the ordinary delay, or it
+    //        would hammer a server that has already said no
+    //      : Read here because the base clears ConState_Login
+    //      : LINUX HAS A COLLISION OF ITS OWN, and it is seen here rather than
+    //        in Connect().  Taking a client closes the listening socket and
+    //        makes another (Platform/p2psock.h), so the clients still queued
+    //        on the old one were connected as far as they knew and are now
+    //        reset.  That is Windows' "pipe busy" and is retried as such
+    //      : A service at its accept cap closes a client the same way and
+    //        cannot be told apart, so that client too tries quickly at first.
+    //        kPipeBusySpellMs is what bounds it
+    if ( m_eP2PeerConMode == P2PeerCon_CLIENT )
+    {
+      if ( HasState ( ConState_Login ) )
+      {
+        m_uRetryMs     = kPipeAbsentRetryMs;
+        m_ullBusySince = 0;
+      }
+#ifndef _WIN32
+      else if ( pEVENT                                          &&
+                pEVENT->GetHRESULT ( ) == (HRESULT)ECONNRESET      )
+      {
+        if ( !PlanBusyRetry ( kPipeBusySpellMs ) )
+          m_ullBusySince = 0;
+      }
+#endif
+    }
+
     // Firstly drop socket
     // NOTES: Cancels all outstanding overlapped IO
     if ( m_hFile )
@@ -525,9 +580,12 @@ P2PeerConPipe::CreateListenPipe ( )
     }
 #else
     // The Linux mapping ignores the open mode outright - refer the note
-    // above - and has no FILE_FLAG_FIRST_PIPE_INSTANCE to pass.  Squatting
-    // has no counterpart there either: bind() on an AF_UNIX path that exists
-    // fails, it does not join
+    // above - and has no FILE_FLAG_FIRST_PIPE_INSTANCE to pass.  A second
+    // server is therefore NOT refused there: the mapping unlinks the socket
+    // path before it binds, to clear what a dead server left behind
+    // (Platform/p2psock.h, CreateNamedPipeW), so the second server takes the
+    // name over from the first.  What keeps other accounts out is the 0700
+    // directory the path is in
     DWORD                dwOpenMode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
     DWORD                dwPipeMode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE;
     void                *pSA = NULL;
@@ -983,6 +1041,10 @@ P2PeerConPipe::Connect ( )
                      L"ADVICE\t: Bug (SNHappen)" )
            ->Throw  ( );
 
+    // This attempt has learnt nothing yet
+    m_uRetryMs    = 0;
+    m_bRetryQuiet = false;
+
     // Open COM port
     // NOTES: FILE_FLAG_OVERLAPPED is mandatory when using IO
     //        completion ports
@@ -1012,14 +1074,20 @@ P2PeerConPipe::Connect ( )
                          , NULL );
     if ( m_hFile == INVALID_HANDLE_VALUE )
     {
+      const DWORD dwConnectErr = GetLastError ( );
       m_hFile = 0;
+      PlanRetry ( dwConnectErr );
       EVERR->MODULE
            ->Message(L"CreateFile(%s) failed"
                     , (LPCTSTR)m_sPipename )
            ->Advice (L"Check assignment for %s"
                     , (LPCTSTR)m_sPipename )
-           ->HResult( GetLastError() )->Throw();
+           ->HResult( dwConnectErr )->Throw();
     }
+    m_bAbsentReported = false;         // the next absence is a new one
+#ifdef _WIN32
+    m_ullBusySince    = 0;             // Linux: open is not yet accepted, Drop()
+#endif
 
     // The FACT for the client end: which DEVICE this handle was opened on.
     // \\.\pipe\Name is NPFS here; anything reached through the redirector is
@@ -1065,6 +1133,123 @@ P2PeerConPipe::Connect ( )
     return true;
 }
 
+//
+//  Decides when a CLIENT whose open failed dials again, and whether the
+//  failure is worth showing
+//  NOTES: Two failures are ordinary for a pipe and neither is a fault to be
+//         slept on for 20 s, which is what they cost until 4.1.0
+//       : BUSY.  A service has ONE free instance at a time and makes the next
+//         only once a client has taken it, so of two clients arriving together
+//         the second finds none free - for well under a millisecond.  All the
+//         losers then waited the same 20 s and collided again: 20 clients took
+//         up to 160 s (measured 2026-12-25).  The retry is short, and random so
+//         that they spread out.  Still busy after kPipeBusySpellMs is not a
+//         collision any more, so it is shown and the ordinary delay applies
+//         once, after which the client tries as before
+//       : ABSENT.  The server is not running yet, or is restarting.  Every
+//         second, and shown once until the pipe has been opened again
+//       : On LINUX a service has no socket for a moment between one client and
+//         the next, so the first kPipeGapSpellMs of an absence are retried
+//         as a collision is, and the report comes after them
+//       : No waiting HERE.  WaitNamedPipe would answer the busy case exactly
+//         and would stall every connection on the hub's thread while it did
+//       : An application that chose its own m_uAutoRestart keeps it, refer
+//         Restart()
+//
+//  Parameters:  DWORD dwConnectErr
+//               What CreateFile failed with
+//
+void
+P2PeerConPipe::PlanRetry ( DWORD dwConnectErr )
+{
+#ifndef _WIN32
+    // A service has no socket for a moment between one client and the next, so
+    // a missing one is looked for again quickly before it is called ABSENT
+    if ( dwConnectErr == ERROR_FILE_NOT_FOUND &&
+         !m_bAbsentReported                   &&
+         PlanBusyRetry ( kPipeGapSpellMs )       )
+      return;
+#endif
+    if ( dwConnectErr == ERROR_FILE_NOT_FOUND )
+    {
+      m_uRetryMs        = kPipeAbsentRetryMs;
+      m_bRetryQuiet     = m_bAbsentReported;
+      m_bAbsentReported = true;
+      m_ullBusySince    = 0;
+      return;
+    }
+
+#ifdef _WIN32
+    if ( dwConnectErr == ERROR_PIPE_BUSY && PlanBusyRetry ( kPipeBusySpellMs ) )
+      return;
+#endif
+    m_ullBusySince = 0;
+}
+
+//
+//  Plans the short random retry of a client that lost a collision
+//  NOTES: Starts the spell if there is none
+//
+//
+//  Parameters:  ULONGLONG ullSpellMs
+//               How long the spell may have lasted
+//
+//  Returns:     bool
+//               true... Retry planned
+//               false.. The spell is over, or the application chose its own
+//                       delay.  Nothing planned
+//
+bool
+P2PeerConPipe::PlanBusyRetry ( ULONGLONG ullSpellMs )
+{
+    if ( m_uAutoRestart != P2PeerCon_AutoRestartMs )
+      return false;
+
+    using namespace std::chrono;
+    const steady_clock::duration oNow = steady_clock::now ( ).time_since_epoch ( );
+    const ULONGLONG ullNow = (ULONGLONG)duration_cast<milliseconds> ( oNow ).count ( );
+    if ( m_ullBusySince == 0 )
+      m_ullBusySince = ullNow;
+    if ( ullNow - m_ullBusySince >= ullSpellMs )
+      return false;
+
+    // Spread, not secrecy: any mix that differs between two connections
+    // and between two processes will do
+    ULONGLONG ullMix = (ULONGLONG)oNow.count ( )
+                     ^ ( (ULONGLONG)(ULONG_PTR)this >> 4 )
+                     ^ ( (ULONGLONG)GetCurrentProcessId ( ) << 20 );
+    ullMix *= 0x9E3779B97F4A7C15ULL;
+    m_uRetryMs    = kPipeBusyRetryMinMs
+                  + (P2Pmsecs_t)( ( ullMix >> 32 )
+                      % ( kPipeBusyRetryMaxMs - kPipeBusyRetryMinMs + 1 ) );
+    m_bRetryQuiet = true;
+    return true;
+}
+
+//
+//  Restarts connection after nominated delay
+//  NOTES: Only the DEFAULT delay is replaced.  Any other number is one an
+//         application chose, through m_uAutoRestart or in its own close
+//         handler, and it gets what it asked for
+//
+//
+//  Parameters:  P2Pmsecs_t uiMSecDelay
+//               Millisecond restart delay
+//
+//  Returns:     P2Pmsecs_t
+//               Restart time in milliseconds
+//
+P2Pmsecs_t
+P2PeerConPipe::Restart ( P2Pmsecs_t uiMSecDelay )
+{
+    if ( m_eP2PeerConMode == P2PeerCon_CLIENT        &&
+         uiMSecDelay      == P2PeerCon_AutoRestartMs &&
+         m_uRetryMs       != 0                          )
+      uiMSecDelay = m_uRetryMs;
+    m_uRetryMs = 0;
+    return P2PeerCon::Restart ( uiMSecDelay );
+}
+
 void
 P2PeerConPipe::Close  ( )
 {
@@ -1093,6 +1278,12 @@ P2PeerConPipe::OnClose ( )
       m_hFileCPort = 0;                // P2PeerCon attribute
       m_bPipeLocal = false;            // the fact goes with the handle
     }
+
+    // An open that failed for a reason already shown, or not worth showing,
+    // refer PlanRetry().  The base would display it
+    if ( m_pEvent && m_bRetryQuiet )
+      m_pEvent = m_pEvent -> Cancel ( false );
+    m_bRetryQuiet = false;
 
     // Always delegate
     return P2PeerCon::OnClose();

@@ -3,6 +3,28 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 4.1.0
+
+A minor release: the C API grows and nothing in it is removed or changed. It needs Msgcore 5.0.0 or
+later. Every wire format is the same.
+
+- **Named pipes in the C API.** `p2peerconpipe_client_factory` and `p2peerconpipe_service_factory`
+  (and their `_u8` twins) connect two processes on one machine; give the result to
+  `p2peerhub_post_con` as you do a TCP connection. Pipes on other machines are refused.
+  `p2peerconpipe_set_sddl` chooses which local accounts may connect; without it, only the account
+  that created the pipe, LocalSystem and Administrators can.
+- **A pipe client that cannot connect tries again sooner.** It waited 20 seconds, and clients that
+  collided kept colliding: 20 clients starting together took up to 160 seconds to connect, and now
+  take about half a second, on Windows and Linux. While there is no pipe the client tries every
+  second, and reports the error once instead of on every attempt. A delay you set yourself in
+  `m_uAutoRestart` is kept.
+  This applies to `P2PeerConPipe` and `P2PeerConShm`; TCP still waits 20 seconds.
+- **Fixed: a use of freed memory after `p2peerhub_post_con` returned 0.** The header says a refused
+  connection is still yours to destroy, but the library had already destroyed it, so destroying it
+  or posting it again used freed memory. This affected TCP connections in every earlier release.
+- **An error in a hub's handler is no longer also dumped to standard output.** It is still reported
+  through the log as before.
+
 ## 4.0.2
 
 A patch release for package builds. The library code is the same as 4.0.1, apart from the version

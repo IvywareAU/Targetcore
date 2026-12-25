@@ -5212,8 +5212,10 @@ TOP:bHandled = true;
     //        passes through ON_P2PeerCon_CLOSE handler
     catch ( P2Pevent *pEVT )
     {
-//ASSERT(::AfxCheckMemory());
-pEVT->Print();
+      // NOTES: Reported by whoever ends up with the event - the close handler
+      //        Drop() leads to, or Cancel().  A Print() to stdout stood here
+      //        until 4.1.0 and showed every one a second time, those a
+      //        connection had decided were not worth showing included
       if ( pP2Pmsg->nCode == CN_P2PeerCon &&
            pP2Pmsg->pCon                     )
         pP2Pmsg -> pCon -> Drop ( pEVT->Isolate() );

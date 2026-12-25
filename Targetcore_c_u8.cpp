@@ -99,6 +99,18 @@ P2PC_API P2PeerConWsaHandle p2peerconwsa_service_factory_u8(const char* that, sh
 P2PC_API const char* p2peerconwsa_get_address_u8(P2PeerConWsaHandle h)
 { return WtoU8(p2peerconwsa_get_address(h)); }
 
+// --- P2PeerConPipe ---------------------------------------------------------
+// NULL is passed on as NULL: U8toW makes it an empty string, which is not the
+// same refusal.
+P2PC_API P2PeerConPipeHandle p2peerconpipe_client_factory_u8(const char* that, const char* pipe)
+{ if (!that || !pipe) return nullptr;
+  std::wstring t = U8toW(that), n = U8toW(pipe); return p2peerconpipe_client_factory(t.c_str(), n.c_str()); }
+P2PC_API P2PeerConPipeHandle p2peerconpipe_service_factory_u8(const char* that, const char* pipe)
+{ if (!that || !pipe) return nullptr;
+  std::wstring t = U8toW(that), n = U8toW(pipe); return p2peerconpipe_service_factory(t.c_str(), n.c_str()); }
+P2PC_API int p2peerconpipe_set_sddl_u8(P2PeerConPipeHandle h, const char* sddl)
+{ return sddl ? p2peerconpipe_set_sddl(h, U8toW(sddl).c_str()) : 0; }
+
 // --- P2PeerHub -------------------------------------------------------------
 P2PC_API P2PeerHubHandle p2peerhub_create_u8(const char* a)
 { return p2peerhub_create(U8toW(a).c_str()); }

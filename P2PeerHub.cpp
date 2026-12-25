@@ -751,7 +751,11 @@ P2PeerHub::PostDestroyHub ( )
 //  Returns:    BOOL
 //              Completion summary flag
 //                TRUE..  P2PeerCon object posted
-//                FALSE.. P2Pevent generated
+//                FALSE.. P2Pevent generated, and the P2PeerCon object is
+//                        DESTROYED: sppCon below holds the only reference to
+//                        a connection no hub has taken.  Do not delete it, or
+//                        touch it, afterwards.  A caller that wants it back
+//                        takes a reference first, refer p2peerhub_post_con
 BOOL
 P2PeerHub::PostP2PeerCon ( P2PeerCon *pCon, P2PumpID nPumpID )
 {
@@ -794,8 +798,7 @@ P2PeerHub::PostP2PeerCon ( P2PeerCon *pCon, P2PumpID nPumpID )
     //        Every other gate in this feature reads the same value
     //      : BEFORE the duplicate scan, and before m_pP2PeerTarget is
     //        assigned, so a refused connection leaves this hub in the state it
-    //        was in.  The caller keeps ownership either way, exactly as it
-    //        does for the two refusals around this one
+    //        was in, exactly as the two refusals around this one do
     //      : An ACCEPTED child does not come through here - P2PeerCon::
     //        AcceptSpawn posts it directly - and it does not need to.  It is
     //        spawned by a SERVICE that was fenced when the service was posted,

@@ -3,7 +3,7 @@
 Targetcore is a peer-to-peer networking and messaging library for native C and C++ on
 Windows. You give a hub an address such as `Demo.Receiver`; messages posted to it
 arrive in your callback. Targetcore routes messages between threads, processes and
-machines over TCP sockets (IPv4 and IPv6), with no separate broker.
+machines over TCP sockets (IPv4 and IPv6) or local named pipes, with no separate broker.
 
 This package contains its flat C API: headers, import library, DLL and PDB for x64,
 Debug and Release.
@@ -44,6 +44,8 @@ int main(void)
   quickly; the pointers are valid only during the call.
 - Hubs require authentication by default. Turn it off with
   `p2peerhub_require_auth(hub, 0)` only for hubs that never leave the process.
+  "Two programs over a named pipe" below shows how to skip it for links that stay on
+  one machine, and refuse all others.
 - Text returned by a `_u8` function is valid until the next such call on the same
   thread.
 - The C API in `Targetcore_c.h` is the only supported surface of this package. The
@@ -84,6 +86,73 @@ int main(void)
     return 0;
 }
 ```
+
+## Two programs over a named pipe
+
+New in 4.1.0. Start this program with no arguments, then start a second copy with the
+argument `send`:
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include <Targetcore_c.h>
+
+#define PIPE_NAME "\\\\.\\pipe\\TargetcoreDemo"
+
+static int on_message(void* ctx, const char* src, const char* dst,
+                      const char* id, const void* data, int64_t size)
+{
+    (void)ctx; (void)size;
+    printf("%s -> %s: %s \"%s\"\n", src, dst, id, (const char*)data);
+    return 1;
+}
+
+int main(int argc, char** argv)
+{
+    int send = argc > 1 && strcmp(argv[1], "send") == 0;
+    P2PeerHubHandle hub;
+    P2PeerConPipeHandle pipe;
+
+    targetcore_startup(4);
+    hub = p2peerhub_create_u8(send ? "Demo.Sender" : "Demo.Receiver");
+    p2peerhub_set_sink_u8(hub, on_message, NULL);
+
+    /* Only links that stay on this machine, and those need no keys. */
+    p2peerhub_require_trust_at_least(hub, 1);
+    p2peerhub_set_link_policy(hub, 1, 1);
+    p2peerhub_set_link_policy(hub, 2, 1);
+    p2peerhub_spawn_hub(hub);
+
+    /* The hub owns the connection once it is posted. */
+    pipe = send ? p2peerconpipe_client_factory_u8("Demo.Receiver", PIPE_NAME)
+                : p2peerconpipe_service_factory_u8("Demo.*", PIPE_NAME);
+    p2peerhub_post_con(hub, pipe, 0);
+
+    puts(send ? "Press Enter to send" : "Press Enter to stop");
+    getchar();
+    if (send) {
+        p2peerhub_post_msg(hub, p2peermsg_create_full_u8("Demo.Sender", "Demo.Receiver", "Hello", "hi", 3));
+        puts("Press Enter to stop");
+        getchar();
+    }
+
+    p2peerhub_destroy(hub);
+    targetcore_cleanup();
+    return 0;
+}
+```
+
+- **The name** is `\\.\pipe\` and one more part. Pipes on other machines are refused.
+- **Who can connect:** the account that created the pipe, LocalSystem and
+  Administrators. A Windows service that ordinary users' programs connect to must call
+  `p2peerconpipe_set_sddl_u8` on its connection before posting it.
+- **Programs that do not trust each other** should keep authentication on: leave out
+  the three "only links" lines, and give each hub a key and an allow-list with
+  `p2peerhub_provision_auth` and `p2peerhub_set_allow_list`.
+- **Start order does not matter.** The client tries every second until the pipe exists,
+  and connects again after the other program restarts.
+
+For TCP, use `p2peerconwsa_client_factory_u8` and `p2peerconwsa_service_factory_u8`.
 
 ### The "requires sealing" warning
 

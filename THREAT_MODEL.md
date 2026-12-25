@@ -129,7 +129,8 @@ reachable over SMB from another host as `\\host\pipe\name` wherever file sharing
 exactly, a locality that could not be read off the code. It passes both now and answers `Local`;
 F-SR-1 in §8 records what changed. **The wire row still has a pipe in it**, and deliberately:
 `SetPipeAccess(P2PeerConPipeAccess_Legacy)` reproduces the old call for a deployment that needs it,
-and a pipe made that way reads `Wire`.
+and a pipe made that way reads `Wire`. The flat C API (4.1.0) has no way to ask for it: a pipe made
+from C is always `Local`, and `p2peerconpipe_set_sddl` chooses only which local accounts may open it.
 
 **A class is read off the HANDLE, not off the setting.** `m_bPipeLocal` is computed back out of the
 pipe mode and the security attributes `CreateNamedPipe` was actually given, so a `SetPipeAccess()`

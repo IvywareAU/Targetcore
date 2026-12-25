@@ -299,6 +299,31 @@ int main()
 
 ---
 
+### The same from C
+
+Since 4.1.0 the flat C API makes pipes too. Two processes, no C++ classes; `require_trust_at_least`
+and the two `set_link_policy` calls limit the hub to links that stay on this machine and let those
+skip the login keys:
+
+```c
+#include <Targetcore_c.h>
+
+/* in the server process */
+p2peerhub_post_con(server, p2peerconpipe_service_factory_u8("MyApp.*", "\\\\.\\pipe\\MyAppProbe"), 0);
+
+/* in the client process */
+p2peerhub_post_con(client, p2peerconpipe_client_factory_u8("MyApp.Server", "\\\\.\\pipe\\MyAppProbe"), 0);
+
+/* in both, before p2peerhub_spawn_hub */
+p2peerhub_require_trust_at_least(hub, 1);
+p2peerhub_set_link_policy(hub, 1, 1);
+p2peerhub_set_link_policy(hub, 2, 1);
+```
+
+A complete program is in [`tools/nuget/README.md`](tools/nuget/README.md).
+
+---
+
 ## `P2PeerConWsa` vs `P2PeerConPipe` — the only differences
 
 Everything else (hub subclass, con-map handlers, message posting, teardown) is identical.
@@ -310,6 +335,7 @@ Everything else (hub subclass, con-map handlers, message posting, teardown) is i
 | `ClientFactory`   | `(peerAddr, LPCTSTR ip, short port)`              | `(peerAddr, LPCTSTR pipeName)`                  |
 | Endpoint id       | IP + port (e.g. `127.0.0.1:7777`)                 | pipe name (e.g. `\\.\pipe\MyAppProbe`)          |
 | Winsock           | **required** (`WSAStartup` before use)            | not required                                    |
+| Client retries    | every 20 s (`m_uAutoRestart`)                     | every second while there is no pipe, within 200 ms while the service is busy (since 4.1.0; an `m_uAutoRestart` you set is kept) |
 | Cross-process     | yes (across machines)                             | yes, and works well hub↔hub in one process      |
 
 ---

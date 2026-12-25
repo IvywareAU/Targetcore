@@ -14,13 +14,13 @@
 // permissions and limitations under the License.
 //
 // Targetcore_c.h  –  extern "C" wrapper for Java Panama FFI
-// Exposes: P2Paddr, P2PeerMsg, P2PeerConWsa, P2PeerHub
+// Exposes: P2Paddr, P2PeerMsg, P2PeerConWsa, P2PeerConPipe, P2PeerHub
 // String convention: all TCHAR/wchar_t strings are wchar_t* (Windows UNICODE build).
 // Ownership: strings returned by getters point to internal C++ object storage;
 //            they are valid only while the owning handle is alive.
 //
 // ── Handle validity, and what every entry point does with a bad one ──────────
-// The four handle types below are all void*, so nothing in the C type system
+// The handle types below are all void*, so nothing in the C type system
 // stops a caller passing a pointer this library never issued, one it issued and
 // has since freed, or one of the wrong kind. Every entry point therefore looks
 // its handle up in an internal registry of live handles BEFORE using it, and
@@ -90,6 +90,8 @@ extern "C" {
 typedef void* P2PAddrHandle;
 typedef void* P2PeerMsgHandle;
 typedef void* P2PeerConWsaHandle;
+typedef void* P2PeerConPipeHandle;
+typedef void* P2PeerConHandle;          // either of the two above
 typedef void* P2PeerHubHandle;
 
 // ── Lifecycle (P2Pmsg environment) ────────────────────────────────────────────
@@ -243,6 +245,57 @@ P2PC_API int                p2peerconwsa_get_family       (P2PeerConWsaHandle h)
 P2PC_API P2PeerMsgHandle    p2peerconwsa_post_msg         (P2PeerConWsaHandle h,
                                                             P2PeerMsgHandle    msg);
 
+// ── P2PeerConPipe ─────────────────────────────────────────────────────────────
+// A named pipe between two processes on ONE machine (a Unix domain socket in the
+// Linux build). Added in 4.1.0. Make a connection, then give it to a hub:
+//
+//   p2peerhub_post_con(server, p2peerconpipe_service_factory_u8("App.*",
+//                                             "\\\\.\\pipe\\MyApp"), 0);
+//   p2peerhub_post_con(client, p2peerconpipe_client_factory_u8 ("App.Server",
+//                                             "\\\\.\\pipe\\MyApp"), 0);
+//
+// THE NAME is \\.\pipe\ and then one non-empty part with no slash or backslash,
+// 256 characters in all. Anything else is refused with NULL, a pipe on another
+// machine (\\server\pipe\x) included: the service always refuses remote clients,
+// so a pipe is trust class 1 (local) and a hub can relax pipes without opening
+// TCP to the network: p2peerhub_set_link_policy(hub, 1, 1), at both ends. That
+// also relaxes TCP over loopback. Until a hub says so, a pipe authenticates and
+// encrypts exactly as TCP does.
+//
+// THE PIPE IS OPENED LATER, on the hub's thread. A 1 from p2peerhub_post_con
+// means the hub took the connection, not that the pipe exists. A service whose
+// name is already in use is refused and does not join the other pipe (Windows; in
+// the Linux build the newer service takes the name over).
+//
+// A client keeps trying: once a second while there is no such pipe, and within
+// 200 ms when the service was busy accepting somebody else. After a restart of the
+// service its clients come back on their own.
+P2PC_API P2PeerConPipeHandle p2peerconpipe_client_factory  (const wchar_t* strThatAddr,
+                                                            const wchar_t* pipeName);
+P2PC_API P2PeerConPipeHandle p2peerconpipe_service_factory (const wchar_t* strThatAddr,
+                                                            const wchar_t* pipeName);
+// Which local accounts may open the pipe, as an SDDL string. Service only, and
+// before p2peerhub_post_con. Without it: the account that created the pipe,
+// LocalSystem and Administrators - so a Windows service that ordinary users'
+// programs connect to needs this call. For example, any signed-in user:
+//
+//   D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;;GRGW;;;IU)
+//
+//   * Keep an entry for the service's own account (OW above). The service opens
+//     the pipe again for every client, and is refused its own pipe without one.
+//   * GRGW is what a client needs, and Windows lets an account that has it offer
+//     the same pipe name as well. Leave authentication on unless every account
+//     listed is trusted.
+//
+// 1 = recorded. 0 = refused, and the pipe keeps the access it had: a client
+// handle, a string that does not parse, or one with no access list at all, which
+// Windows would read as "everyone". Always 0 in the Linux build, where the
+// socket's directory (mode 0700) decides and a descriptor would be ignored.
+P2PC_API int                 p2peerconpipe_set_sddl        (P2PeerConPipeHandle h,
+                                                            const wchar_t* sddl);
+// Only for a connection that was never posted, or whose post answered 0.
+P2PC_API void                p2peerconpipe_destroy         (P2PeerConPipeHandle h);
+
 // ── P2PeerHub ─────────────────────────────────────────────────────────────────
 // p2peerhub_destroy closes the hub before it frees it, so a caller that spawned
 // one does NOT have to call p2peerhub_close_hub first. That is this binding
@@ -278,12 +331,13 @@ P2PC_API void*              p2peerhub_spawn_hub      (P2PeerHubHandle h);
 P2PC_API void               p2peerhub_close_hub      (P2PeerHubHandle h);
 P2PC_API void               p2peerhub_pause_hub      (P2PeerHubHandle h);
 P2PC_API void               p2peerhub_wakeup_hub     (P2PeerHubHandle h);
+// con is a P2PeerConWsaHandle or a P2PeerConPipeHandle.
 // PostP2PeerCon passes ownership of the connection to the hub -- but only on a 1
 // return. A 0 is a refusal taken BEFORE the hub accepted it (hub not running, or
 // a connection with that address already posted), so the connection is still
 // yours to destroy.
 P2PC_API int                p2peerhub_post_con       (P2PeerHubHandle    hub,
-                                                       P2PeerConWsaHandle con,
+                                                       P2PeerConHandle    con,
                                                        unsigned int       pumpID);
 P2PC_API int                p2peerhub_con_exists     (P2PeerHubHandle h, const wchar_t* addr);
 // PostP2PeerMsg takes ownership; do not destroy msg after this call. Same
@@ -333,9 +387,9 @@ P2PC_API int                p2peerhub_is_auth_required(P2PeerHubHandle h);
 //
 // TRUST CLASS 0 CANNOT BE OPENED. The call is accepted and ignored. A wire is
 // what every transport that has vouched for nothing answers — a serial line, a
-// socket that is not on loopback, and as coded a named pipe, which accepts a
-// client arriving over SMB from another host — so opening it would relax the
-// whole tree through a call that reads as though it named one kind of link.
+// socket that is not on loopback — so opening it would relax the whole tree
+// through a call that reads as though it named one kind of link. (A named pipe
+// made through this header refuses clients from other machines and is class 1.)
 // p2peerhub_require_auth(h, 0) is how a wire is opened, and the posture and
 // the arming gate both report it.
 //
@@ -643,6 +697,14 @@ P2PC_API P2PeerConWsaHandle p2peerconwsa_client_factory_u8 (const char* strThatA
                                                             const char* ipAddress, short port);
 P2PC_API P2PeerConWsaHandle p2peerconwsa_service_factory_u8(const char* strThatAddr, short port);
 P2PC_API const char*        p2peerconwsa_get_address_u8    (P2PeerConWsaHandle h);
+
+// P2PeerConPipe
+P2PC_API P2PeerConPipeHandle p2peerconpipe_client_factory_u8 (const char* strThatAddr,
+                                                              const char* pipeName);
+P2PC_API P2PeerConPipeHandle p2peerconpipe_service_factory_u8(const char* strThatAddr,
+                                                              const char* pipeName);
+P2PC_API int                 p2peerconpipe_set_sddl_u8       (P2PeerConPipeHandle h,
+                                                              const char* sddl);
 
 // P2PeerHub
 P2PC_API P2PeerHubHandle p2peerhub_create_u8     (const char* strAddr);

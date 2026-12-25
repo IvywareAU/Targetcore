@@ -107,6 +107,11 @@ Appropriate use today:
       oHub.PostP2PeerCon ( pSvc );        // pSvc->TrustClass() == Local
   ```
 
+  **From C (`Targetcore_c.h`, since 4.1.0) a pipe is always local.** The factories refuse any name
+  but `\\.\pipe\<one part>`, there is no way to ask for `Legacy`, and `p2peerconpipe_set_sddl` is the
+  `Descriptor` mode. It refuses a string that does not parse and one without an access list, which
+  Windows would read as full access for everyone.
+
   On Linux the pipe is an `AF_UNIX` socket and there is no equivalent of a pipe over SMB, so the
   class is a property of the address family and holds in every mode; what has no counterpart there
   is the DACL, and access control is the `0700` directory plus the process umask

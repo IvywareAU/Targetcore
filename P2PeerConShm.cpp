@@ -267,6 +267,7 @@ P2PeerConShm::ShmAccept ( )
     ShmHello hello {};
     P2PeerioShmState *s = new P2PeerioShmState ( );
     bool ok = false;
+    HRESULT hrWhy = 0;                         // 0: nothing to add
 #if defined(_WIN32)
     ok = PipeIoSync ( m_hFile, &hello, sizeof hello, false, kHelloTimeoutMs )
       && hello.magic == p2pshm::kMagic && hello.version == p2pshm::kVersion
@@ -285,7 +286,10 @@ P2PeerConShm::ShmAccept ( )
 #else
     int fds[3] = { -1, -1, -1 };
     const int sock = RawFd ( m_hFile );
-    ok = sock >= 0 && p2pshm::RecvFds ( sock, fds, 3, &hello, sizeof hello, (int)kHelloTimeoutMs )
+    errno = 0;
+    ok = sock >= 0 && p2pshm::RecvFds ( sock, fds, 3, &hello, sizeof hello, (int)kHelloTimeoutMs );
+    if ( !ok ) hrWhy = (HRESULT)errno;         // ECONNRESET is a collision, refer P2PeerConPipe::Drop()
+    ok = ok
       && hello.magic == p2pshm::kMagic && hello.version == p2pshm::kVersion
       && hello.ringBytes == p2pshm::kRingBytes;
     if ( ok )
@@ -299,7 +303,12 @@ P2PeerConShm::ShmAccept ( )
       for ( int fd : fds ) if ( fd >= 0 ) ::close ( fd );
 #endif
     if ( !ok )
-    { delete s; EVERR->MODULE->Message_T ( "Shared-memory hello missing or invalid" )->Throw ( ); }
+    {
+      delete s;
+      P2Pevent *pEVT = EVERR->MODULE->Message_T ( "Shared-memory hello missing or invalid" );
+      if ( hrWhy ) pEVT = pEVT->HResult ( hrWhy );   // HResult(0) would report a stale error
+      pEVT->Throw ( );
+    }
     s->in  = &s->map.view->ring[0];            // accepter -> dialler
     s->out = &s->map.view->ring[1];            // dialler -> accepter
     s->port = m_hCPort; s->key = m_dwCompletionKey; s->hPipe = m_hFile;

@@ -99,11 +99,11 @@ typedef enum
 //         THREAT_MODEL.md and is answered by the endpoint's DACL and the
 //         identity file's permissions, neither of which is in this enum
 //       : A transport may only claim a class the KERNEL or CONSTRUCTION
-//         enforces.  An intention is not a fact: P2PeerConPipe answers Wire
-//         until CreateNamedPipe is called with PIPE_REJECT_REMOTE_CLIENTS,
-//         because as coded a named pipe is reachable over SMB from another
-//         host and a policy must not be allowed to rely on a locality the
-//         code does not make true
+//         enforces.  An intention is not a fact: a named pipe created
+//         without PIPE_REJECT_REMOTE_CLIENTS is reachable over SMB from
+//         another host, so P2PeerConPipe answers Local only for a pipe it
+//         created with that reject (every mode but Legacy), and a policy is
+//         never allowed to rely on a locality the code does not make true
 typedef enum
 {
     P2PeerConTrust_Wire      = 0,      // leaves the machine, or nobody can
@@ -111,6 +111,14 @@ typedef enum
     P2PeerConTrust_Local     = 1,      // cannot leave the machine; kernel
     P2PeerConTrust_InProcess = 2,      // cannot leave the process; construction
 } P2PeerConTrust_e;
+
+///////////////////////////////////////////////////////////////////////
+//  How long a closed CLIENT waits before it dials again, unless the
+//  application sets P2PeerCon::m_uAutoRestart to something else
+//  NOTES: P2PeerConPipe compares against this value to know that nobody
+//         chose the delay, refer P2PeerConPipe::Restart()
+//
+const P2Pmsecs_t P2PeerCon_AutoRestartMs = 20000;
 
 ///////////////////////////////////////////////////////////////////////
 //  P2PeerConPlc 
@@ -134,6 +142,12 @@ class Targetcore_EXT P2PeerConPlc
     public:
       UINT
         AddRef ( );
+      // Gives a reference back WITHOUT the destruction Release() performs when
+      // it was the last one on a connection no hub has taken.  For the flat C
+      // API, whose caller keeps a connection a hub refused (Targetcore_c.cpp,
+      // p2peerhub_post_con)
+      void
+        ReleaseKeep ( );
       // A reference for a caller that found this object in a LIST rather than
       // being handed one: false, and nothing taken, once the last Release() has
       // claimed it for deletion. Call it only while holding the lock that

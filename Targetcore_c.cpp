@@ -24,6 +24,7 @@
 #include "P2PeerMsg.h"
 #include "P2PeerCon.h"
 #include "P2PeerConWsa.h"
+#include "P2PeerConPipe.h"
 #include "P2PeerHub.h"
 #include "P2Pwin32.h"        // StartupP2Pmsg / CleanupP2Pmsg (P2Pmsg environment)
 // The version first: an older Msgcore has no P2PString, and the errors that
@@ -35,9 +36,17 @@
 #include "Msgcore_c_cxx.h"    // msgcore_field_from_object, for p2peermsg_body
 
 #include <atomic>
+#include <cwchar>
 #include <map>
 #include <mutex>
 #include <string>
+
+#ifdef _WIN32
+#  include <sddl.h>          // the SDDL check in p2peerconpipe_set_sddl
+#endif
+
+// Internal to this DLL, refer P2PeerConPipe.cpp
+bool P2PeerConPipenameIsLocal ( LPCTSTR pszName );
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Handle registry (SECURITY_REVIEW M1)
@@ -54,7 +63,7 @@
 // from msgcore_mgr_destroy): the key IS the handle, and the map's node stability
 // means an entry never moves while it is registered.
 //
-// The registry is TYPE-AWARE. The four handle typedefs in the header are all
+// The registry is TYPE-AWARE. The handle typedefs in the header are all
 // `void*`, so before this nothing stopped a C caller spending a P2PeerMsg where
 // a P2PeerHub was expected — four unrelated C++ classes with one ABI. Storing
 // the kind alongside the key makes that a refusal instead of type confusion.
@@ -77,6 +86,7 @@ enum P2PhandleKind_e
     P2PhandleKind_Addr = 1,
     P2PhandleKind_Msg,
     P2PhandleKind_Wsa,
+    P2PhandleKind_Pipe,
     P2PhandleKind_Hub,
     // A message the pump owns, lent to a message sink for one call: readable
     // through msg(), but destroy and post take P2PhandleKind_Msg only
@@ -135,6 +145,7 @@ static inline P2PeerMsg*    msg (P2PeerMsgHandle     h) { return P2PhandleIs(h, 
 // Only a message the C caller owns: the post functions take it over
 static inline P2PeerMsg*    owned_msg(P2PeerMsgHandle h) { return P2PhandleIs(h, P2PhandleKind_Msg)  ? static_cast<P2PeerMsg*>(h)    : nullptr; }
 static inline P2PeerConWsa* wsa (P2PeerConWsaHandle  h) { return P2PhandleIs(h, P2PhandleKind_Wsa)  ? static_cast<P2PeerConWsa*>(h) : nullptr; }
+static inline P2PeerConPipe* pipe_con(P2PeerConPipeHandle h) { return P2PhandleIs(h, P2PhandleKind_Pipe) ? static_cast<P2PeerConPipe*>(h) : nullptr; }
 static inline P2PeerHub*    hub (P2PeerHubHandle     h) { return P2PhandleIs(h, P2PhandleKind_Hub)  ? static_cast<P2PeerHub*>(h)    : nullptr; }
 
 // UTF-8 conversion for the _u8 sink. Targetcore_c_u8.cpp's WtoU8() cannot serve
@@ -781,6 +792,86 @@ P2PeerMsgHandle p2peerconwsa_post_msg(P2PeerConWsaHandle h, P2PeerMsgHandle m)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// P2PeerConPipe
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The class takes any name and finds out what it was on the hub's thread, where a
+// C caller cannot see the answer. Checked here instead, with the function the
+// class itself decides its trust class with. 256 is CreateNamedPipe's own limit.
+static bool PipeNameOk(const wchar_t* pipeName)
+{
+    return pipeName && std::wcslen(pipeName) <= 256 && P2PeerConPipenameIsLocal(pipeName);
+}
+
+P2PeerConPipeHandle p2peerconpipe_client_factory(const wchar_t* strThatAddr,
+                                                  const wchar_t* pipeName)
+{
+    if (!strThatAddr || !PipeNameOk(pipeName)) return nullptr;
+    P2PeerConPipe* p = nullptr;
+    try
+    {
+        p = P2PeerConPipe::ClientFactory(strThatAddr, pipeName);
+        return P2PhandleAdd(p, P2PhandleKind_Pipe);
+    }
+    catch (...) { delete p; return nullptr; }
+}
+
+P2PeerConPipeHandle p2peerconpipe_service_factory(const wchar_t* strThatAddr,
+                                                   const wchar_t* pipeName)
+{
+    if (!strThatAddr || !PipeNameOk(pipeName)) return nullptr;
+    P2PeerConPipe* p = nullptr;
+    try
+    {
+        p = P2PeerConPipe::ServiceFactory(strThatAddr, pipeName);
+        return P2PhandleAdd(p, P2PhandleKind_Pipe);
+    }
+    catch (...) { delete p; return nullptr; }
+}
+
+int p2peerconpipe_set_sddl(P2PeerConPipeHandle h, const wchar_t* sddl)
+{
+    P2PeerConPipe* p = pipe_con(h);
+    if (!p || !sddl) return 0;
+#ifdef _WIN32
+    try
+    {
+        if (p->GetMode() != P2PeerCon_SERVICE) return 0;   // a client creates no pipe
+
+        // Parsed once here for the answer and again by the class for the pipe. A
+        // descriptor that parses but carries no DACL is refused too: Windows reads
+        // "no list" as full access for everyone, the opposite of what a caller
+        // who left the "D:" out meant.
+        PSECURITY_DESCRIPTOR pSD = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1,
+                                                                  &pSD, nullptr))
+            return 0;
+        BOOL bPresent = FALSE, bDefaulted = FALSE;
+        PACL pDacl    = nullptr;
+        const bool bHasDacl = GetSecurityDescriptorDacl(pSD, &bPresent, &pDacl, &bDefaulted)
+                              && bPresent && pDacl;
+        LocalFree(pSD);
+        if (!bHasDacl) return 0;
+
+        p->SetPipeAccess(P2PeerConPipeAccess_Descriptor, sddl);
+        return 1;
+    }
+    catch (...) { return 0; }
+#else
+    // The Linux mapping ignores descriptors; a 1 here would be a false promise
+    return 0;
+#endif
+}
+
+void p2peerconpipe_destroy(P2PeerConPipeHandle h)
+{
+    P2PeerConPipe* p = pipe_con(h);
+    if (!p || !P2PhandleForget(h, P2PhandleKind_Pipe)) return;
+    try         { delete p; }
+    catch (...) { }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // P2PeerHub
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1144,13 +1235,23 @@ void p2peerhub_clear_seal_readers(P2PeerHubHandle h)
     catch (...) { }
 }
 
-int p2peerhub_post_con(P2PeerHubHandle    h,
-                        P2PeerConWsaHandle con,
-                        unsigned int       pumpID)
+int p2peerhub_post_con(P2PeerHubHandle h,
+                        P2PeerConHandle con,
+                        unsigned int    pumpID)
 {
-    P2PeerHub*    p    = hub(h);
-    P2PeerConWsa* pCon = wsa(con);
+    // Each kind goes to P2PeerCon* through its own class: the handle is the
+    // address of the derived object, and a void* knows no conversion.
+    P2PeerHub*      p     = hub(h);
+    P2PhandleKind_e eKind = P2PhandleKind_Wsa;
+    P2PeerCon*      pCon  = wsa(con);
+    if (!pCon) { eKind = P2PhandleKind_Pipe; pCon = pipe_con(con); }
     if (!p || !pCon) return 0;
+
+    // The reference is what makes the published contract true. PostP2PeerCon
+    // DESTROYS a connection it refuses; without a reference held out here the
+    // caller's next destroy, or second post, ran on freed memory, which is what
+    // it did until 4.1.0 for TCP as well (found by Test_CApiPipeGuards).
+    pCon->AddRef();
     try
     {
         // FALSE is a refusal BEFORE the hub takes the connection (hub not
@@ -1158,7 +1259,10 @@ int p2peerhub_post_con(P2PeerHubHandle    h,
         // handle stays registered — dropping it there would strand an object
         // nothing can free.
         if (!p->PostP2PeerCon(pCon, static_cast<P2PumpID>(pumpID)))
+        {
+            pCon->ReleaseKeep();
             return 0;
+        }
     }
     catch (...)
     {
@@ -1166,12 +1270,16 @@ int p2peerhub_post_con(P2PeerHubHandle    h,
         // i.e. the hub is already holding this connection. Forget the handle so
         // a caller tidying up after the failure cannot destroy it underneath the
         // hub's pump.
-        P2PhandleForget(con, P2PhandleKind_Wsa);
+        P2PhandleForget(con, eKind);
+        try         { pCon->Release(); }
+        catch (...) { }
         return 0;
     }
     // Posted: ownership is the hub's, as the header says. Forget it so a later
-    // p2peerconwsa_destroy is refused instead of freeing a live connection.
-    P2PhandleForget(con, P2PhandleKind_Wsa);
+    // destroy is refused instead of freeing a live connection.
+    P2PhandleForget(con, eKind);
+    try         { pCon->Release(); }
+    catch (...) { }
     return 1;
 }
 

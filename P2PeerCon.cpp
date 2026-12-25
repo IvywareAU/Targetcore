@@ -310,7 +310,7 @@ void
 P2PeerCon::RenderThisSafe ( )
 {
     // Publics
-    m_uAutoRestart       = 20000;      // Autorestart delay in MSecs
+    m_uAutoRestart       = P2PeerCon_AutoRestartMs;
 
     // Resources
     m_hP2PmsgCon         = NULL;
@@ -6818,6 +6818,14 @@ P2PeerConPlc::TryAddRef ( )
       if ( m_cRef.compare_exchange_weak ( cRef, cRef + 1 ) )
         return true;
     return false;
+}
+
+void
+P2PeerConPlc::ReleaseKeep ( )
+{
+    int cRef = --m_cRef;
+    (void)cRef;
+ASSERT(cRef>=0);
 }
 
 UINT
