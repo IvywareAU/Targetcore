@@ -1,7 +1,10 @@
 # Ivyware.TargetCore
 
-Targetcore is a message-routing kernel for native Windows projects. You give a hub
-an address such as `Demo.Receiver`; messages posted to it arrive in your callback.
+Targetcore is a peer-to-peer networking and messaging library for native C and C++ on
+Windows. You give a hub an address such as `Demo.Receiver`; messages posted to it
+arrive in your callback. Targetcore routes messages between threads, processes and
+machines over TCP sockets (IPv4 and IPv6), with no separate broker.
+
 This package contains its flat C API: headers, import library, DLL and PDB for x64,
 Debug and Release.
 
