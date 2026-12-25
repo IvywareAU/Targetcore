@@ -58,6 +58,27 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.0.2.0, a PATCH on 4.0.1; needs Msgcore 5.0.0 or later, as 4.0.0 does. No
+//  code, API, export, layout or wire change.
+//
+//  CMakeLists.txt CONFIGURES ON ITS OWN. Until now it worked only as a
+//  subdirectory of the MSCS solution, so no package manager could build this
+//  library from its repository. Configured as the top-level project it finds an
+//  installed Msgcore with find_package(Msgcore), takes the private headers and
+//  the Platform shim from MSGCORE_SOURCE_DIR, and stops if the two are different
+//  Msgcore versions. The three "../Msgcore/Platform/..." includes became
+//  "Platform/...", resolved through the Msgcore include directory both build
+//  systems already set. TARGETCORE_BUILD_TESTS, TARGETCORE_FIND_OPENSSL
+//  (Windows) and PkgConfig::LIBURING are the rest of what a package build needs.
+//  On Linux, a static libcrypto, libssl or liburing is no longer re-exported
+//  from libtargetcore.so. The solution build compiles the same sources with the
+//  same options as before.
+//
+//  THE NUGET PACKAGE'S DESCRIPTION AND TAGS match searches for "peer to peer"
+//  and "message routing". The package pins Ivyware.Msgcore 5.0.1.
+//
+//  BELOW IS THE 4.0.1 RATIONALE.
+//
 //  4.0.1.0, a PATCH on 4.0.0; needs Msgcore 5.0.0 or later, as 4.0.0 does. No
 //  code, API, export, layout or wire change.
 //
@@ -1094,23 +1115,23 @@
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  4
 #define TARGETCORE_VERSION_MINOR  0
-#define TARGETCORE_VERSION_PATCH  1
+#define TARGETCORE_VERSION_PATCH  2
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 4,0,1,0
+#define TARGETCORE_VERSION_COMMAS 4,0,2,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "4.0.1.0"
+#define TARGETCORE_VERSION_STRING "4.0.2.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04000100 is 4.0.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x04000200 is 4.0.2.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x04000100
+#define TARGETCORE_VERSION_HEX    0x04000200
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1126,7 +1147,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"4.0.1.0"
+#define TARGETCORE_VERSION_STRINGW L"4.0.2.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

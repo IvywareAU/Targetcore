@@ -3,6 +3,19 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 4.0.2
+
+A patch release for package builds. The library code is the same as 4.0.1, apart from the version
+number. It needs Msgcore 5.0.0 or later; the NuGet package comes with Msgcore 5.0.1.
+
+- **Targetcore builds on its own with CMake**, outside the MSCS solution, which is what a package
+  manager such as vcpkg needs. It finds an installed Msgcore with `find_package(Msgcore)` and takes
+  Msgcore's private headers from `MSGCORE_SOURCE_DIR`. The Readme section "The sibling dependencies"
+  has the options.
+- **On Linux, `libtargetcore.so` no longer re-exports OpenSSL or liburing symbols** when those
+  libraries are linked statically.
+- The NuGet package's description and tags now match searches for 'peer to peer' and 'message routing'.
+
 ## 4.0.1
 
 A patch release for the NuGet package. The code is the same as 4.0.0, apart from the version number.
