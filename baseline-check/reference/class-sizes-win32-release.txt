@@ -4,9 +4,9 @@ P2Padomain 64
 P2PeerCon 640
 P2PeerCon232 680
 P2PeerConDmx 672
-P2PeerConPipe 696
+P2PeerConPipe 720
 P2PeerConPlc 20
-P2PeerConShm 696
+P2PeerConShm 720
 P2PeerConWsa 720
 P2PeerEvents 168
 P2PeerExplorer 128

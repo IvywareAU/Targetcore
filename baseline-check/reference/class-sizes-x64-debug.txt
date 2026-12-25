@@ -4,9 +4,9 @@ P2Padomain 120
 P2PeerCon 960
 P2PeerCon232 1032
 P2PeerConDmx 1008
-P2PeerConPipe 1056
+P2PeerConPipe 1080
 P2PeerConPlc 32
-P2PeerConShm 1056
+P2PeerConShm 1080
 P2PeerConWsa 1088
 P2PeerEvents 296
 P2PeerExplorer 256

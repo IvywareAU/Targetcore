@@ -4,8 +4,9 @@ What the last Targetcore built on MFC did, recorded so that removing MFC can be 
 the C++ exports, the size of every exported class, and MsgexceptionLog files with Cyrillic text under
 a Russian and a US English thread locale. The flat C exports are in `.github/ci/abi-flat.manifest`.
 
-The class sizes and C++ exports are those of `P2PString`, which replaced `CString` for 4.0.0. The log
-files are still the ones 3.18.0 wrote.
+The class sizes and C++ exports are those of `P2PString`, which replaced `CString` for 4.0.0. 4.1.0
+recorded them again: `P2PeerConPipe` and `P2PeerConShm` grew by the fields of the quicker reconnect,
+and four functions were added. The log files are still the ones 3.18.0 wrote.
 
 `out_of_memory.cpp` makes every allocation behind MsgexceptionLog and in a pump thread fail in turn.
 

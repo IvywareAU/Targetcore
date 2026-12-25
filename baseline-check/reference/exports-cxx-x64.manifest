@@ -705,6 +705,8 @@
 ?PeerGone@P2PeerioShm@@AEAAXK@Z
 ?PerformIFaddrTransform@P2PeerCon@@MEAAXHPEAVP2PeerMsg@@@Z
 ?PerformP2PeventNotn@@YAHPEAVP2Pevent@@@Z
+?PlanBusyRetry@P2PeerConPipe@@AEAA_N_K@Z
+?PlanRetry@P2PeerConPipe@@AEAAXK@Z
 ?PostDestroyExpump@P2PeerExpump@@UEAAXK@Z
 ?PostDestroyHub@P2PeerHub@@UEAAXXZ
 ?PostDestroyPump@P2PeerTarget@@UEAAXK@Z
@@ -773,6 +775,7 @@
 ?RegisterTarget@P2PeerTarget@@QEAAXPEAV1@F@Z
 ?RegisterWithTargetSink@P2PeerTarget@@QEAAXII@Z
 ?Release@P2PeerConPlc@@QEAAIXZ
+?ReleaseKeep@P2PeerConPlc@@QEAAXXZ
 ?ReleaseLoginHold@P2PeerCon@@QEAAXXZ
 ?ReloadAllowList@P2PeerHub@@QEAA?AW4IdResult@p2pcng@@XZ
 ?ReloadRevocationList@P2PeerHub@@QEAA?AW4IdResult@p2pcng@@XZ
@@ -809,6 +812,7 @@
 ?ResetThisObject@P2PeerMsg@@AEAAXXZ
 ?ResponseFactory@P2PeerMsg@@QEAAPEAV1@PEB_WPEBXI@Z
 ?Restart@P2PeerCon@@UEAA_J_J@Z
+?Restart@P2PeerConPipe@@UEAA_J_J@Z
 ?RestoreOpened@P2PeerMsg@@QEAA_NPEBE_K@Z
 ?RetainP2PmsgCons@@YA_KKAEAV?$vector@PEAVP2PeerCon@@V?$allocator@PEAVP2PeerCon@@@std@@@std@@@Z
 ?ReturnP2PeerMsg@P2PeerTarget@@UEAAHPEAVP2PeerMsg@@@Z
