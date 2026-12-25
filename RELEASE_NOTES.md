@@ -24,6 +24,9 @@ later. Every wire format is the same.
   or posting it again used freed memory. This affected TCP connections in every earlier release.
 - **An error in a hub's handler is no longer also dumped to standard output.** It is still reported
   through the log as before.
+- **Fixed: 32-bit Windows builds with the OpenSSL P-256 backend did not link.** That backend is the
+  default when you build with CMake. The project file uses Windows' own cryptography on 32-bit and
+  was not affected.
 - **Rebuild C++ code that uses `P2PeerConPipe` or `P2PeerConShm`**, or a class derived from either:
   both are 24 bytes larger. Programs that use only the C API need no rebuild.
 
