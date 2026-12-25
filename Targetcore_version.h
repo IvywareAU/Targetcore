@@ -58,6 +58,15 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.0.1.0, a PATCH on 4.0.0; needs Msgcore 5.0.0 or later, as 4.0.0 does. No
+//  code, API, export, layout or wire change.
+//
+//  THE NUGET PACKAGE HAS AN ICON, AND ITS PAGE SAYS WHAT TARGETCORE IS. nuget.org
+//  reads both from inside the package and never changes a published version, so a
+//  new page takes a new number. The package pins Ivyware.Msgcore 5.0.1.
+//
+//  BELOW IS THE 4.0.0 RATIONALE.
+//
 //  4.0.0.0, a MAJOR on 3.18.0; released with Msgcore 5.0.0, which it needs and
 //  asks for at compile time. The flat C API and every wire format are unchanged.
 //  MAJOR for the C++ classes: their signatures, exports and sizes change, so every
@@ -1085,23 +1094,23 @@
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  4
 #define TARGETCORE_VERSION_MINOR  0
-#define TARGETCORE_VERSION_PATCH  0
+#define TARGETCORE_VERSION_PATCH  1
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 4,0,0,0
+#define TARGETCORE_VERSION_COMMAS 4,0,1,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "4.0.0.0"
+#define TARGETCORE_VERSION_STRING "4.0.1.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04000000 is 4.0.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x04000100 is 4.0.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x04000000
+#define TARGETCORE_VERSION_HEX    0x04000100
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1117,7 +1126,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"4.0.0.0"
+#define TARGETCORE_VERSION_STRINGW L"4.0.1.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.

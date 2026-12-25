@@ -3,6 +3,14 @@
 User-facing changes, newest first, starting with 3.4.6. The full rationale for every version,
 including the ones before this file existed, is kept in `Targetcore_version.h`.
 
+## 4.0.1
+
+A patch release for the NuGet package. The code is the same as 4.0.0, apart from the version number.
+It needs Msgcore 5.0.0 or later; the NuGet package comes with Msgcore 5.0.1.
+
+- **The NuGet package has an icon**, and its title, description, tags and README say what Targetcore
+  is: a peer-to-peer networking and messaging library for C and C++.
+
 ## 4.0.0
 
 A major release, made together with Msgcore 5.0.0, which it needs. **Targetcore no longer uses MFC or
