@@ -722,6 +722,59 @@ typedef int (*P2PeerHubMsgSinkFn)(void* ctx, P2PeerMsgHandle msg);
 
 P2PC_API int  p2peerhub_set_msg_sink (P2PeerHubHandle h, P2PeerHubMsgSinkFn fn, void* ctx);
 
+// ── P2PeerHub connection sink ─────────────────────────────────────────────────
+// What became of a connection after p2peerhub_post_con took it. Since 4.1.0.
+// A 1 from p2peerhub_post_con means only that the hub took the connection; the
+// address is resolved, the port opened and the login done later, on the hub's
+// thread, and this is where the outcome is told:
+//
+//   P2PCON_LISTENING  a service has its port or name and takes clients
+//   P2PCON_OPEN       the login is through at this end: messages can be posted
+//   P2PCON_CLOSED     a connection that was open is gone
+//   P2PCON_FAILED     one that was never open has failed; a client that keeps
+//                     trying reports every attempt
+//
+// mode is p2peerconwsa_get_mode's: 1 a client this hub posted, 2 a service, 3 a
+// connection a service accepted.
+//
+// peerAddr is the address the connection was made with, and identifies a client:
+// a hub holds one connection to an address. A service has its own ("App.*"), and
+// an accepted connection has it as well until its login, then the client's.
+//
+// retrying is 1 when the library will try this connection again by itself (a
+// client; how soon depends on the transport), and 0 when it is finished with and
+// a new one has to be posted. It is 0 for OPEN and LISTENING.
+//
+// error is the system's error code or an HRESULT, 0 when there is none, and text
+// is the library's message, for a log; never NULL. A peer that simply left can
+// arrive with either.
+//
+// THREAD and LIFETIME are as for p2peerhub_set_sink: the hub's thread, not to be
+// blocked, and the strings are valid only during the call. Posting messages and
+// connections from it is allowed. p2peerhub_close_hub and p2peerhub_destroy wait
+// for the calling thread to return, so never call them from it.
+//
+// REGISTRATION is as for p2peerhub_set_sink: before p2peerhub_spawn_hub.
+//
+// NOT TOLD: connections that end because this hub closed. And on a serial line
+// nothing says that the other end has gone, so there may be no CLOSED; a client
+// that logs in again on a line still open gives a second OPEN.
+#define P2PCON_LISTENING 1
+#define P2PCON_OPEN      2
+#define P2PCON_CLOSED    3
+#define P2PCON_FAILED    4
+
+typedef void (*P2PeerHubConSinkFn)(void*          ctx,
+                                   int            event,
+                                   int            mode,
+                                   const wchar_t* peerAddr,
+                                   int            retrying,
+                                   int32_t        error,
+                                   const wchar_t* text);
+
+// 1 if the sink was registered, 0 if the handle was not made by p2peerhub_create.
+P2PC_API int  p2peerhub_set_con_sink (P2PeerHubHandle h, P2PeerHubConSinkFn fn, void* ctx);
+
 // ── UTF-8 (_u8) parallel entry points ─────────────────────────────────────────
 // The recommended cross-platform FFI surface. The
 // wchar_t entry points above use each platform's native wide layout (UTF-16 on
@@ -796,6 +849,17 @@ typedef int (*P2PeerHubSinkFnU8) (void*       ctx,
                                    int64_t     dataSize);
 
 P2PC_API int  p2peerhub_set_sink_u8 (P2PeerHubHandle h, P2PeerHubSinkFnU8 fn, void* ctx);
+
+// The connection sink's UTF-8 twin, implemented beside it for the same reason.
+typedef void (*P2PeerHubConSinkFnU8)(void*       ctx,
+                                     int         event,
+                                     int         mode,
+                                     const char* peerAddr,
+                                     int         retrying,
+                                     int32_t     error,
+                                     const char* text);
+
+P2PC_API int  p2peerhub_set_con_sink_u8 (P2PeerHubHandle h, P2PeerHubConSinkFnU8 fn, void* ctx);
 
 #ifdef __cplusplus
 }  // extern "C"

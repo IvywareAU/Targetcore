@@ -103,6 +103,8 @@ p2peerhub_seal_mode_accept
 p2peerhub_seal_mode_outbound
 p2peerhub_set_agreement_key
 p2peerhub_set_allow_list
+p2peerhub_set_con_sink
+p2peerhub_set_con_sink_u8
 p2peerhub_set_identity
 p2peerhub_set_link_policy
 p2peerhub_set_msg_sink

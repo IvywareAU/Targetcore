@@ -130,6 +130,14 @@ static int wait_for_sink(const SinkCapture* pCap, double dSeconds)
 
 /* ---- the probe --------------------------------------------------------- */
 
+/* The connection sink: counts the reports of an open connection */
+static void con_probe(void* ctx, int event, int mode, const char* peerAddr, int retrying,
+                      int32_t error, const char* text)
+{
+    (void)mode; (void)retrying; (void)error; (void)text;
+    if (event == P2PCON_OPEN && strcmp(peerAddr, "Install.Server") == 0) ++*(volatile int*)ctx;
+}
+
 int main(void)
 {
     static const char szPayload[] = "install-probe";
@@ -313,12 +321,14 @@ int main(void)
         P2PeerCon232Handle hSerial;
         P2PeerHubHandle    ahHub[2];
         clock_t            tStart, tPost;
+        volatile int       nOpen = 0;
         int                i;
 
         ahHub[0] = hServer;
         ahHub[1] = hClient;
         memset(&oCap, 0, sizeof oCap);
         check(p2peerhub_set_sink_u8(hServer, sink_probe, &oCap) == 1, "server sink registered");
+        check(p2peerhub_set_con_sink_u8(hClient, con_probe, (void*)&nOpen) == 1, "connection sink registered");
         for (i = 0; i < 2; ++i)
         {
             p2peerhub_set_link_policy(ahHub[i], 2, 1);          /* in-process: open */
@@ -345,6 +355,7 @@ int main(void)
                                                                  "DmxProbe", szPayload, cbPayload));
         }
         check(oCap.nCalls > 0, "a message crossed within 30 s");
+        check(nOpen == 1, "the client's connection was reported open, once");
         check_str(oCap.szSrc, "Install.Client", "message source address");
         check_str(oCap.szId,  "DmxProbe",       "message id");
         check(oCap.cbData == (long)cbPayload,   "message payload size");
