@@ -15,6 +15,9 @@ Not released yet. The C API grows and nothing in it is removed or changed.
 - **The C API reports what became of a connection.** `p2peerhub_set_con_sink` (and its `_u8` twin)
   calls you when a service starts listening, a connection opens, one closes and one fails, with the
   peer's address, the error, and whether the library will try again by itself.
+- **Fixed: a hub could read a message it had already released.** It happened when a connection was
+  dropped straight after delivering a message, for instance because the next message was refused.
+  Every release from 3.0.0 is affected. Nothing was written to that memory or sent to the peer.
 
 ## 4.1.0
 

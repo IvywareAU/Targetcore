@@ -17,7 +17,8 @@
 //
 // Two hubs over TCP, a named pipe and in-process memory, through Targetcore_c.h
 // alone. For each: a client with nobody to connect to, a session, a message
-// posted from inside the OPEN report, and each end leaving first. The serial
+// posted from inside the OPEN report, and each end leaving first. Then a client
+// dropped for what it sent, which a sanitizer build has to watch. The serial
 // line's session is in serial-check; here only a port that does not exist.
 //
 // Exit code: 0 passed, 1 failed.
@@ -106,7 +107,9 @@ struct Hub
         }
         // From inside the report, once: OPEN has to mean that this is delivered
         if (event == P2PCON_OPEN)
-            p2peerhub_post_msg(p->h, p2peermsg_create_full_u8(p->sAddr.c_str(), peer, "OnOpen", "x", 2));
+            for (int i = 0; i < (p->bBurst ? 20 : 1); ++i)
+                p2peerhub_post_msg(p->h, p2peermsg_create_full_u8(i % 2 ? "Other.X" : p->sAddr.c_str(),
+                                                                  peer, "OnOpen", "x", 2));
     }
     static void OnConWide(void* ctx, int event, int, const wchar_t* peer, int, int32_t, const wchar_t* text)
     {
@@ -128,6 +131,7 @@ struct Hub
     std::vector<Report> vReports;
     size_t              nWide = 0;
     std::string         sMessage;
+    bool                bBurst = false;     // post more on OPEN, every second one refused
 };
 
 typedef std::function<P2PeerConHandle()> Factory;
@@ -205,6 +209,20 @@ int main()
     Transport("in-process",
         [&] { return p2peercondmx_service_factory_u8("Sink.*", sName.c_str()); },
         [&] { return p2peercondmx_client_factory_u8("Sink.Server", sName.c_str()); }, false);
+
+    // Good and refused messages in turn, posted together so that the service reads
+    // them in one completion. It used to dispatch the good one, release it, and
+    // read it again to drop the connection for the next. Only a sanitizer sees it.
+    std::printf("[a client that is dropped for what it sends]\n");
+    {
+        Hub oServer("Sink.Server"), oClient("Sink.Client");
+        p2peerhub_post_con(oServer.h, p2peerconwsa_service_factory_u8("Sink.*", (short)(nPort + 1)), 0);
+        Check(oServer.Find(P2PCON_LISTENING, 2, "Sink.*") >= 0, "the service is LISTENING");
+        oClient.bBurst = true;
+        p2peerhub_post_con(oClient.h, p2peerconwsa_client_factory_u8("Sink.Server", "127.0.0.1", (short)(nPort + 1)), 0);
+        const int i = oServer.Find(P2PCON_CLOSED, 3, "Sink.Client");
+        Check(i >= 0 && !oServer.At(i).sText.empty(), "a false source address: CLOSED at the service, with a text");
+    }
 
     std::printf("[a serial port that does not exist]\n");
     {
