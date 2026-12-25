@@ -58,6 +58,30 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.1.0.0, a MINOR on 4.0.2: the flat C surface grew from 109 to 116 symbols
+//  and none moved. Needs Msgcore 5.0.0 or later. No wire change.
+//
+//  NAMED PIPES FROM C. p2peerconpipe_client_factory, _service_factory and
+//  _set_sddl, each with a _u8 twin, and p2peerconpipe_destroy. Local names only:
+//  a remote one is refused, so a pipe made here is always kernel-local.
+//  p2peerhub_post_con takes P2PeerConHandle, a void* as before.
+//
+//  A PIPE CLIENT RECONNECTS QUICKLY. Every failed open waited the TCP client's
+//  20 s, so clients that collided collided again (20 clients: 160 s). A busy pipe
+//  is retried within 200 ms and an absent one every second; an m_uAutoRestart the
+//  application chose is kept. P2PeerConShm inherits it. Both classes are 24 bytes
+//  larger, so C++ code that uses them must be rebuilt. The C++ classes are outside
+//  the versioning policy.
+//
+//  p2peerhub_post_con NO LONGER FREES A CONNECTION IT REFUSES. The contract always
+//  said a 0 leaves it with the caller, who then freed it a second time.
+//
+//  x86 Windows links with the OpenSSL P-256 backend.
+//
+//  The NuGet package pins Ivyware.Msgcore 5.0.1.
+//
+//  BELOW IS THE 4.0.2 RATIONALE.
+//
 //  4.0.2.0, a PATCH on 4.0.1; needs Msgcore 5.0.0 or later, as 4.0.0 does. No
 //  code, API, export, layout or wire change.
 //
@@ -1114,24 +1138,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  4
-#define TARGETCORE_VERSION_MINOR  0
-#define TARGETCORE_VERSION_PATCH  2
+#define TARGETCORE_VERSION_MINOR  1
+#define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 4,0,2,0
+#define TARGETCORE_VERSION_COMMAS 4,1,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "4.0.2.0"
+#define TARGETCORE_VERSION_STRING "4.1.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04000200 is 4.0.2.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x04010000 is 4.1.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x04000200
+#define TARGETCORE_VERSION_HEX    0x04010000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1147,7 +1171,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"4.0.2.0"
+#define TARGETCORE_VERSION_STRINGW L"4.1.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.
