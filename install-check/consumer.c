@@ -311,7 +311,7 @@ int main(void)
         p2peerhub_destroy(hServer);
     }
 
-    /* 5. The same over Direct Memory eXchange (4.1.0), limited to links inside
+    /* 5. The same over Direct Memory eXchange (4.2.0), limited to links inside
      *    this process. A serial line needs a port, so all this can ask of
      *    p2peercon232 is that it links, creates and refuses. */
     printf("[5] Targetcore Direct Memory eXchange and serial\n");

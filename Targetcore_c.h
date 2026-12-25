@@ -300,7 +300,7 @@ P2PC_API int                 p2peerconpipe_set_sddl        (P2PeerConPipeHandle 
 P2PC_API void                p2peerconpipe_destroy         (P2PeerConPipeHandle h);
 
 // ── P2PeerCon232 ──────────────────────────────────────────────────────────────
-// An RS-232 serial line between two hubs. Added in 4.1.0. Make a connection at
+// An RS-232 serial line between two hubs. Added in 4.2.0. Make a connection at
 // each end of the line, then give it to that end's hub:
 //
 //   p2peerhub_post_con(server, p2peercon232_service_factory_u8("App.*",      1), 0);
@@ -338,7 +338,7 @@ P2PC_API void                p2peercon232_destroy          (P2PeerCon232Handle h
 // ── P2PeerConDmx ──────────────────────────────────────────────────────────────
 // DMX here is Direct Memory eXchange: two hubs in ONE process, with messages
 // handed over as pointers. It is NOT the DMX512 lighting protocol, and nothing in
-// this library speaks that. Added in 4.1.0.
+// this library speaks that. Added in 4.2.0.
 //
 //   p2peerhub_post_con(server, p2peercondmx_service_factory_u8("App.*",      "MyApp"), 0);
 //   p2peerhub_post_con(client, p2peercondmx_client_factory_u8 ("App.Server", "MyApp"), 0);
@@ -723,7 +723,7 @@ typedef int (*P2PeerHubMsgSinkFn)(void* ctx, P2PeerMsgHandle msg);
 P2PC_API int  p2peerhub_set_msg_sink (P2PeerHubHandle h, P2PeerHubMsgSinkFn fn, void* ctx);
 
 // ── P2PeerHub connection sink ─────────────────────────────────────────────────
-// What became of a connection after p2peerhub_post_con took it. Since 4.1.0.
+// What became of a connection after p2peerhub_post_con took it. Since 4.2.0.
 // A 1 from p2peerhub_post_con means only that the hub took the connection; the
 // address is resolved, the port opened and the login done later, on the hub's
 // thread, and this is where the outcome is told:
