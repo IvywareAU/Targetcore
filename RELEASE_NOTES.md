@@ -18,6 +18,9 @@ later. Every wire format is the same.
   `p2peercondmx_client_factory` and `p2peercondmx_service_factory` connect two hubs in one process
   through memory. Each has a `_u8` twin, and the result goes to `p2peerhub_post_con`. The line runs
   at 115200 baud, 8N1. DMX here is Direct Memory eXchange, not the DMX512 lighting protocol.
+- **The C API reports what became of a connection.** `p2peerhub_set_con_sink` (and its `_u8` twin)
+  calls you when a service starts listening, a connection opens, one closes and one fails, with the
+  peer's address, the error, and whether the library will try again by itself.
 - **A pipe client that cannot connect tries again sooner.** It waited 20 seconds, and clients that
   collided kept colliding: 20 clients starting together took up to 160 seconds to connect, and now
   take about half a second, on Windows and Linux. While there is no pipe the client tries every

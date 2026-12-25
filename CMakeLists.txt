@@ -748,6 +748,32 @@ if(TARGETCORE_BUILD_TESTS AND NOT WIN32)
 endif()
 
 # ---------------------------------------------------------------------------
+# p2p_consink -- p2peerhub_set_con_sink: a connection's LISTENING, OPEN, CLOSED
+# and FAILED reports over TCP, a pipe and in-process memory. con-check/con_sink.cpp
+# says what it covers.
+# ---------------------------------------------------------------------------
+if(TARGETCORE_BUILD_TESTS)
+    add_executable(p2p_consink con-check/con_sink.cpp)
+    target_compile_features(p2p_consink PRIVATE cxx_std_23)
+    target_include_directories(p2p_consink PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${MSGCORE_SOURCE_DIR})
+    target_link_libraries(p2p_consink PRIVATE targetcore ${_tc_msgcore})
+    add_test(NAME p2p_consink COMMAND p2p_consink)
+    # Labelled so that sanitizers.yml runs it
+    set_tests_properties(p2p_consink PROPERTIES TIMEOUT 180 LABELS security)
+    if(WIN32)
+        target_compile_definitions(p2p_consink PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
+        target_link_libraries(p2p_consink PRIVATE ws2_32)
+        # The DLLs are in their own build directories, not beside the program
+        set_tests_properties(p2p_consink PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:${_tc_msgcore}>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
+    else()
+        target_compile_options(p2p_consink PRIVATE -fpermissive)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # p2p_abisurface -- the covered C ABI is what the manifest says it is.
 #
 # The versioning policy (Stage 5 step 15) makes exactly one promise about this library:

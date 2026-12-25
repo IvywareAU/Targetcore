@@ -41,6 +41,7 @@
 #include <cwchar>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 #ifdef _WIN32
@@ -212,7 +213,109 @@ class CSinkHub : public P2PeerHub
         return P2PeerHub::On_P2PeerMsg(strP2Paddr, nCode, nMsg, pMsg, pvExtra, pHandlerInfo);
     }
 
+    // ── Connections ──────────────────────────────────────────────────────────
+    // Each handler does what the base does and reports it afterwards. A base that
+    // throws reports nothing here: the pump drops the connection for it, and that
+    // arrives at On_ConClose with the event that was thrown.
+    void SetConSink  (P2PeerHubConSinkFn   fn, void* ctx) { m_ctxCW = ctx; m_fnCW.store(fn, std::memory_order_release); }
+    void SetConSinkU8(P2PeerHubConSinkFnU8 fn, void* ctx) { m_ctxCU = ctx; m_fnCU.store(fn, std::memory_order_release); }
+
+    virtual conRESULT On_ConListen(P2PeerCon* pCon)
+    {
+        const conRESULT nResult = P2PeerHub::On_ConListen(pCon);
+        Report(P2PCON_LISTENING, pCon);
+        return nResult;
+    }
+
+    // The service's end: the login was accepted and acknowledged
+    virtual conRESULT On_ConLogin(P2PeerCon* pCon, P2PaddrSTR strThatP2Paddr,
+                                  const void* pvLoginMsg, P2Psize_t iSize)
+    {
+        const conRESULT nResult = P2PeerHub::On_ConLogin(pCon, strThatP2Paddr, pvLoginMsg, iSize);
+        Opened(pCon);
+        return nResult;
+    }
+
+    // The client's end
+    virtual conRESULT On_ConLoginAck(P2PeerCon* pCon, P2PaddrSTR strThisP2Paddr,
+                                     P2PaddrSTR strThatP2Paddr,
+                                     const void* pvLoginAck, P2Psize_t iSize)
+    {
+        const conRESULT nResult = P2PeerHub::On_ConLoginAck(pCon, strThisP2Paddr, strThatP2Paddr,
+                                                            pvLoginAck, iSize);
+        Opened(pCon);
+        return nResult;
+    }
+
+    virtual conRESULT On_ConClose(P2PeerCon* pCon)
+    {
+        // Read first: the base discards the event
+        int32_t      nError = 0;
+        std::wstring sText;
+        if (HasConSink())
+        {
+            try
+            {
+                if (P2Pevent* pEvent = ConPeek::Event(pCon))
+                {
+                    nError = static_cast<int32_t>(pEvent->GetHRESULT());
+                    sText  = static_cast<LPCWSTR>(pEvent->GetMessage());
+                }
+            }
+            catch (...) { }
+        }
+        const conRESULT nResult = P2PeerHub::On_ConClose(pCon);
+
+        // The base answers conDROP unless it has set the connection to restart
+        bool bWasOpen;
+        {
+            std::lock_guard<std::mutex> oLock(m_mtxOpen);
+            bWasOpen = m_setOpen.erase(pCon->GetP2PconID()) != 0;
+        }
+        Report(bWasOpen ? P2PCON_CLOSED : P2PCON_FAILED, pCon, nResult == conHANDLED, nError, sText.c_str());
+        return nResult;
+    }
+
   private:
+    // The event that closed a connection is a protected member with no accessor
+    struct ConPeek : public P2PeerCon
+    {
+        static P2Pevent* Event(P2PeerCon* pCon) { return pCon->*(&ConPeek::m_pEvent); }
+    };
+
+    bool HasConSink() const
+    {
+        return m_fnCW.load(std::memory_order_acquire) || m_fnCU.load(std::memory_order_acquire);
+    }
+
+    // By ID, not by pointer: a connection the hub sweeps away at its own close
+    // never comes through On_ConClose, and its address may be used again
+    void Opened(P2PeerCon* pCon)
+    {
+        {
+            std::lock_guard<std::mutex> oLock(m_mtxOpen);
+            m_setOpen.insert(pCon->GetP2PconID());
+        }
+        Report(P2PCON_OPEN, pCon);
+    }
+
+    void Report(int nEvent, P2PeerCon* pCon, bool bRetrying = false,
+                int32_t nError = 0, const wchar_t* pszText = L"")
+    {
+        P2PeerHubConSinkFn   fnW = m_fnCW.load(std::memory_order_acquire);
+        P2PeerHubConSinkFnU8 fnU = m_fnCU.load(std::memory_order_acquire);
+        if (!fnW && !fnU) return;
+        try
+        {
+            const int          nMode = static_cast<int>(pCon->GetMode());
+            const std::wstring sAddr = pCon->GetP2Paddress().c_wstr();
+            if (fnW) fnW(m_ctxCW, nEvent, nMode, sAddr.c_str(), bRetrying ? 1 : 0, nError, pszText);
+            if (fnU) fnU(m_ctxCU, nEvent, nMode, WtoU8str(sAddr.c_str()).c_str(), bRetrying ? 1 : 0,
+                         nError, WtoU8str(pszText).c_str());
+        }
+        catch (...) { }        // a report must not fail the connection it is about
+    }
+
     // Returns true when a sink consumed the message.
     bool Deliver(P2PeerMsg* pMsg)
     {
@@ -297,6 +400,12 @@ class CSinkHub : public P2PeerHub
     void*                          m_ctxU{nullptr};
     std::atomic<P2PeerHubMsgSinkFn> m_fnM{nullptr};
     void*                           m_ctxM{nullptr};
+    std::atomic<P2PeerHubConSinkFn>   m_fnCW{nullptr};
+    void*                             m_ctxCW{nullptr};
+    std::atomic<P2PeerHubConSinkFnU8> m_fnCU{nullptr};
+    void*                             m_ctxCU{nullptr};
+    std::mutex                        m_mtxOpen;
+    std::set<P2PconID>                m_setOpen;     // logged in, and not closed since
 };
 
 // dynamic_cast, not static_cast: it yields null for a handle this API did not
@@ -1427,6 +1536,22 @@ int p2peerhub_set_sink_u8(P2PeerHubHandle h, P2PeerHubSinkFnU8 fn, void* ctx)
     CSinkHub* p = sink_hub(h);
     if (!p) return 0;
     try         { p->SetSinkU8(fn, ctx); return 1; }
+    catch (...) { return 0; }
+}
+
+int p2peerhub_set_con_sink(P2PeerHubHandle h, P2PeerHubConSinkFn fn, void* ctx)
+{
+    CSinkHub* p = sink_hub(h);
+    if (!p) return 0;
+    try         { p->SetConSink(fn, ctx); return 1; }
+    catch (...) { return 0; }
+}
+
+int p2peerhub_set_con_sink_u8(P2PeerHubHandle h, P2PeerHubConSinkFnU8 fn, void* ctx)
+{
+    CSinkHub* p = sink_hub(h);
+    if (!p) return 0;
+    try         { p->SetConSinkU8(fn, ctx); return 1; }
     catch (...) { return 0; }
 }
 
