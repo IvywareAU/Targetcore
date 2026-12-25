@@ -4423,7 +4423,19 @@ TryInlineDispatchP2Pmsg ( P2PaddrSTR strP2Paddr, P2PeerMsg *pMsg, P2PumpID nPump
             pP2Pmsg -> pTarget    = pP2PmsgPump -> m_pTarget;
             pP2Pmsg -> bNotify    = false;
 ASSERT(VerifyP2Pmsg(pP2Pmsg));
-    pP2PmsgPump -> m_pP2Pmsg = pP2Pmsg;   // CheckP2PmsgPumpState fidelity (cf. GetP2Pmsg)
+    // CheckP2PmsgPumpState fidelity (cf. GetP2Pmsg), for the dispatch only
+    // NOTES: DispatchP2Pmsg releases pP2Pmsg, and the receive loop that called
+    //        goes on: the next message it reads can be refused, or its next
+    //        read can fail, and either one Drop()s the connection, which asks
+    //        CheckP2PmsgPumpState about a message that is no longer there
+    struct CurrentScope
+    {
+      P2PmsgPump *pPump;
+      P2Pmsg     *pOuter;
+      CurrentScope ( P2PmsgPump *p, P2Pmsg *pP2Pmsg )
+        : pPump ( p ), pOuter ( p->m_pP2Pmsg ) { p -> m_pP2Pmsg = pP2Pmsg; }
+     ~CurrentScope ( ) { pPump -> m_pP2Pmsg = pOuter; }
+    } oCurrent ( pP2PmsgPump, pP2Pmsg );
 
     // Same PreTranslate/Translate/Dispatch as PumpP2Pmsg Step 2; DispatchP2Pmsg
     // releases pP2Pmsg (and pMsg) on every path (PreTranslate never returns 0).
@@ -6493,6 +6505,11 @@ TOP:if ( pP2Pmsg == nullptr )
         }
       }
     }
+
+    // Nothing is being dispatched from here on
+    // NOTES: A batch that stops at kMaxPumpBatch leaves the last message it
+    //        released as the current one, and Step 3 can Drop() a connection
+    pP2PmsgPump -> m_pP2Pmsg = 0;
 
     // Step 3 - Pump OVERLAPPEDcon objects through the IOCP
     // NOTES: Dispatch OVERLAPPEDcon messages directly into keyed
