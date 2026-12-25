@@ -86,8 +86,15 @@ static void NTAPI P2pcngOpenSslThreadExit ( PVOID, DWORD dwReason, PVOID )
     if ( dwReason == DLL_THREAD_DETACH ) OPENSSL_thread_stop();
 }
 
-#  pragma comment(linker, "/INCLUDE:_tls_used")
-#  pragma comment(linker, "/INCLUDE:p2pcng_openssl_tls_callback")
+//  /INCLUDE takes the DECORATED name, and x86 puts one more underscore in front
+//  of every C symbol than x64 does.
+#  if defined(_M_IX86)
+#    pragma comment(linker, "/INCLUDE:__tls_used")
+#    pragma comment(linker, "/INCLUDE:_p2pcng_openssl_tls_callback")
+#  else
+#    pragma comment(linker, "/INCLUDE:_tls_used")
+#    pragma comment(linker, "/INCLUDE:p2pcng_openssl_tls_callback")
+#  endif
 #  pragma section(".CRT$XLP", long, read)
 extern "C" __declspec(allocate(".CRT$XLP"))
     const PIMAGE_TLS_CALLBACK p2pcng_openssl_tls_callback = P2pcngOpenSslThreadExit;
