@@ -304,6 +304,11 @@ else()
     add_library(p2pcng_ec INTERFACE)
     message(STATUS "Targetcore: P-256 backend cng")
 endif()
+# The p2pcng sources include stdafx.h, and stdafx.h includes "Platform/platform.h"
+# through the Msgcore directory. A target that compiles those sources itself and
+# links this one gets that directory here, with either backend, and does not have
+# to know where Msgcore is (MscsUnitTests' crypto_bench is such a target).
+target_include_directories(p2pcng_ec INTERFACE ${MSGCORE_SOURCE_DIR})
 
 add_library(targetcore SHARED ${TARGETCORE_SOURCES})
 # PRIVATE: a SHARED library's private dependencies are not part of its export, and
