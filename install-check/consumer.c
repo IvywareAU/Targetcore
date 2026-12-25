@@ -303,6 +303,56 @@ int main(void)
         p2peerhub_destroy(hServer);
     }
 
+    /* 5. The same over Direct Memory eXchange (4.1.0), limited to links inside
+     *    this process. A serial line needs a port, so all this can ask of
+     *    p2peercon232 is that it links, creates and refuses. */
+    printf("[5] Targetcore Direct Memory eXchange and serial\n");
+    {
+        P2PeerHubHandle    hServer = p2peerhub_create_u8("Install.Server");
+        P2PeerHubHandle    hClient = p2peerhub_create_u8("Install.Client");
+        P2PeerCon232Handle hSerial;
+        P2PeerHubHandle    ahHub[2];
+        clock_t            tStart, tPost;
+        int                i;
+
+        ahHub[0] = hServer;
+        ahHub[1] = hClient;
+        memset(&oCap, 0, sizeof oCap);
+        check(p2peerhub_set_sink_u8(hServer, sink_probe, &oCap) == 1, "server sink registered");
+        for (i = 0; i < 2; ++i)
+        {
+            p2peerhub_set_link_policy(ahHub[i], 2, 1);          /* in-process: open */
+            p2peerhub_require_trust_at_least(ahHub[i], 2);      /* and nothing else */
+            check(p2peerhub_spawn_hub(ahHub[i]) != NULL, "an in-process hub starts without keys");
+        }
+
+        check(p2peercon232_client_factory_u8("Install.Server", 0) == NULL, "serial port 0 is refused");
+        hSerial = p2peercon232_client_factory_u8("Install.Server", 1);
+        check(hSerial != NULL, "a serial connection is created");
+        check(p2peerhub_post_con(hClient, hSerial, 0) == 0, "an in-process hub refuses a serial line");
+        p2peercon232_destroy(hSerial);
+
+        check(p2peerhub_post_con(hServer, p2peercondmx_service_factory_u8("Install.*", "install-check"), 0) == 1,
+              "the server hub took the service");
+        check(p2peerhub_post_con(hClient, p2peercondmx_client_factory_u8("Install.Server", "install-check"), 0) == 1,
+              "the client hub took the client");
+        tStart = tPost = clock();
+        while (oCap.nCalls == 0 && (double)(clock() - tStart) / (double)CLOCKS_PER_SEC < 30.0)
+        {
+            if ((double)(clock() - tPost) / (double)CLOCKS_PER_SEC < 0.1) continue;
+            tPost = clock();
+            p2peerhub_post_msg(hClient, p2peermsg_create_full_u8("Install.Client", "Install.Server",
+                                                                 "DmxProbe", szPayload, cbPayload));
+        }
+        check(oCap.nCalls > 0, "a message crossed within 30 s");
+        check_str(oCap.szSrc, "Install.Client", "message source address");
+        check_str(oCap.szId,  "DmxProbe",       "message id");
+        check(oCap.cbData == (long)cbPayload,   "message payload size");
+
+        p2peerhub_destroy(hClient);
+        p2peerhub_destroy(hServer);
+    }
+
     targetcore_cleanup();
 
     if (g_failures)

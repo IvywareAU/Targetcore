@@ -111,6 +111,20 @@ P2PC_API P2PeerConPipeHandle p2peerconpipe_service_factory_u8(const char* that, 
 P2PC_API int p2peerconpipe_set_sddl_u8(P2PeerConPipeHandle h, const char* sddl)
 { return sddl ? p2peerconpipe_set_sddl(h, U8toW(sddl).c_str()) : 0; }
 
+// --- P2PeerCon232 ----------------------------------------------------------
+P2PC_API P2PeerCon232Handle p2peercon232_client_factory_u8(const char* that, short comPort)
+{ return that ? p2peercon232_client_factory(U8toW(that).c_str(), comPort) : nullptr; }
+P2PC_API P2PeerCon232Handle p2peercon232_service_factory_u8(const char* that, short comPort)
+{ return that ? p2peercon232_service_factory(U8toW(that).c_str(), comPort) : nullptr; }
+
+// --- P2PeerConDmx ----------------------------------------------------------
+P2PC_API P2PeerConDmxHandle p2peercondmx_client_factory_u8(const char* that, const char* service)
+{ if (!that || !service) return nullptr;
+  std::wstring t = U8toW(that), n = U8toW(service); return p2peercondmx_client_factory(t.c_str(), n.c_str()); }
+P2PC_API P2PeerConDmxHandle p2peercondmx_service_factory_u8(const char* that, const char* service)
+{ if (!that || !service) return nullptr;
+  std::wstring t = U8toW(that), n = U8toW(service); return p2peercondmx_service_factory(t.c_str(), n.c_str()); }
+
 // --- P2PeerHub -------------------------------------------------------------
 P2PC_API P2PeerHubHandle p2peerhub_create_u8(const char* a)
 { return p2peerhub_create(U8toW(a).c_str()); }

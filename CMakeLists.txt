@@ -729,6 +729,25 @@ if(TARGETCORE_BUILD_TESTS)
 endif()
 
 # ---------------------------------------------------------------------------
+# p2p_capiserial -- the RS-232 and in-process transports through Targetcore_c.h.
+# Linux only: the serial line is a pair of pseudo-terminals, and Windows has no
+# equivalent without a driver. install-check/consumer.c covers the in-process
+# transport on both platforms.
+# ---------------------------------------------------------------------------
+if(TARGETCORE_BUILD_TESTS AND NOT WIN32)
+    add_executable(p2p_capiserial serial-check/capi_serial.cpp)
+    target_compile_features(p2p_capiserial PRIVATE cxx_std_23)
+    target_include_directories(p2p_capiserial PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${MSGCORE_SOURCE_DIR})
+    target_compile_options(p2p_capiserial PRIVATE -fpermissive)
+    target_link_libraries(p2p_capiserial PRIVATE targetcore ${_tc_msgcore})
+    add_test(NAME p2p_capiserial COMMAND p2p_capiserial)
+    # Labelled so that sanitizers.yml runs it
+    set_tests_properties(p2p_capiserial PROPERTIES TIMEOUT 120 LABELS security)
+endif()
+
+# ---------------------------------------------------------------------------
 # p2p_abisurface -- the covered C ABI is what the manifest says it is.
 #
 # The versioning policy (Stage 5 step 15) makes exactly one promise about this library:

@@ -13,6 +13,11 @@ later. Every wire format is the same.
   `p2peerhub_post_con` as you do a TCP connection. Pipes on other machines are refused.
   `p2peerconpipe_set_sddl` chooses which local accounts may connect; without it, only the account
   that created the pipe, LocalSystem and Administrators can.
+- **Serial lines and in-process links in the C API.** `p2peercon232_client_factory` and
+  `p2peercon232_service_factory` connect two hubs over an RS-232 port, by COM number;
+  `p2peercondmx_client_factory` and `p2peercondmx_service_factory` connect two hubs in one process
+  through memory. Each has a `_u8` twin, and the result goes to `p2peerhub_post_con`. The line runs
+  at 115200 baud, 8N1. DMX here is Direct Memory eXchange, not the DMX512 lighting protocol.
 - **A pipe client that cannot connect tries again sooner.** It waited 20 seconds, and clients that
   collided kept colliding: 20 clients starting together took up to 160 seconds to connect, and now
   take about half a second, on Windows and Linux. While there is no pipe the client tries every
