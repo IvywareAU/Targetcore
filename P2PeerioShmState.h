@@ -20,7 +20,7 @@
 //
 #pragma once
 #include "P2Peerio.h"
-#include "../Msgcore/Platform/p2pshm.h"
+#include "Platform/p2pshm.h"
 
 #if defined(_WIN32)
 typedef HANDLE P2PshmPeerWake;

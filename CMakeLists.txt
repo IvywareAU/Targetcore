@@ -62,6 +62,82 @@
 # transcript and block layout ARE the wire, so a byte of drift between the CNG
 # and OpenSSL backends is a login that works only within one operating system.
 # One TU, no #ifdef except the self-test's temp directory, no stdafx.h.
+# ---------------------------------------------------------------------------
+# Standalone mode: this directory configured on its own, not through the MSCS
+# solution's top-level CMakeLists.txt. It is what a package build (a vcpkg port)
+# uses, and it needs two things from outside this repository:
+#
+#   * an INSTALLED Msgcore, found with find_package(Msgcore) and linked as
+#     Msgcore::msgcore; and
+#   * the Msgcore SOURCE tree at MSGCORE_SOURCE_DIR, for the private C++ headers
+#     and the Platform shim layer, neither of which Msgcore installs.
+#
+# The two must be the same Msgcore version, and that is checked below: a library
+# compiled against one version's class layouts and linked to another's binary
+# fails at run time, not at configure time.
+#
+# MSGCORE_SOURCE_DIR is used in BOTH modes, so there is one spelling of the path
+# to the sibling. It defaults to ../Msgcore, which is what the solution has.
+# ---------------------------------------------------------------------------
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    cmake_minimum_required(VERSION 3.24)
+    project(Targetcore LANGUAGES CXX)
+    set(TARGETCORE_STANDALONE ON)
+else()
+    set(TARGETCORE_STANDALONE OFF)
+endif()
+
+set(MSGCORE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore CACHE PATH
+    "Msgcore source tree: its private headers and the Platform shim layer")
+if(TARGETCORE_STANDALONE)
+    set(_tc_tests_default OFF)
+else()
+    set(_tc_tests_default ON)
+endif()
+# ON in the solution, where it changes nothing. OFF by default standalone: two of
+# the five compile sources from the MscsUnitTests repository and the other three
+# include Msgcore's tests/ by a path relative to this directory, so they build
+# only with both siblings checked out beside it.
+option(TARGETCORE_BUILD_TESTS
+       "Build the test programs (crypto_kat, seal_interop, p2p_outofmemory, p2p_windowswap, p2p_spawnpump)"
+       ${_tc_tests_default})
+
+if(TARGETCORE_STANDALONE)
+    if(NOT EXISTS ${MSGCORE_SOURCE_DIR}/Platform/platform.h)
+        message(FATAL_ERROR
+            "Targetcore: no Msgcore source tree at MSGCORE_SOURCE_DIR "
+            "(${MSGCORE_SOURCE_DIR}). Check out IvywareAU/Msgcore beside this "
+            "directory, or pass -DMSGCORE_SOURCE_DIR=<path>.")
+    endif()
+    find_package(Msgcore CONFIG REQUIRED)
+    file(STRINGS ${MSGCORE_SOURCE_DIR}/Msgcore_version.h _tc_msgcore_src_ver
+         REGEX "^#define[ \t]+MSGCORE_VERSION_STRING")
+    string(REGEX REPLACE "^.*\"([0-9]+\\.[0-9]+\\.[0-9]+).*$" "\\1"
+           _tc_msgcore_src_ver "${_tc_msgcore_src_ver}")
+    if(NOT "${Msgcore_VERSION}" STREQUAL "${_tc_msgcore_src_ver}")
+        message(FATAL_ERROR
+            "Targetcore: the installed Msgcore is ${Msgcore_VERSION} but the "
+            "source tree at ${MSGCORE_SOURCE_DIR} is ${_tc_msgcore_src_ver}. "
+            "They must be the same version.")
+    endif()
+    set(_tc_msgcore Msgcore::msgcore)
+    # p2pplatform publishes nothing, so the installed Msgcore does not carry it.
+    # On Linux this runs gen_wincompat.sh, which writes into the Msgcore source
+    # tree: two configure steps sharing that tree must not run at the same time.
+    if(NOT TARGET p2pplatform)
+        set(MSCS_BUILD_IOCP_TEST OFF CACHE BOOL "Build the p2piocp io_uring shim test")
+        set(MSCS_BUILD_IOCP_EPOLL_TEST OFF CACHE BOOL "Build the p2piocp epoll shim test")
+        add_subdirectory(${MSGCORE_SOURCE_DIR}/Platform
+                         ${CMAKE_CURRENT_BINARY_DIR}/msgcore-platform)
+    endif()
+    if(TARGETCORE_BUILD_TESTS)
+        enable_testing()
+    endif()
+    message(STATUS "Targetcore: standalone build against Msgcore ${Msgcore_VERSION}")
+else()
+    set(_tc_msgcore msgcore)
+endif()
+
 # debug-hub-v0: see the P2P_DEBUG_HUB block after add_library(targetcore). Windows only in v0.
 option(P2P_DEBUG_HUB "Compile the in-process debug hub (debug-hub-v0); off in every shipped build" OFF)
 if(P2P_DEBUG_HUB AND NOT WIN32)
@@ -131,9 +207,9 @@ else()
     # Both paths are spelled out in full: .github/ci/check_repo_invariants.py [3] reads every
     # set(TARGETCORE_IOCP_SOURCE ...) to pin the sources compiled from outside this repository.
     if(P2P_IO_BACKEND STREQUAL "epoll")
-        set(TARGETCORE_IOCP_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore/Platform/p2piocp_epoll.cpp)
+        set(TARGETCORE_IOCP_SOURCE ${MSGCORE_SOURCE_DIR}/Platform/p2piocp_epoll.cpp)
     elseif(P2P_IO_BACKEND STREQUAL "uring")
-        set(TARGETCORE_IOCP_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore/Platform/p2piocp.cpp)
+        set(TARGETCORE_IOCP_SOURCE ${MSGCORE_SOURCE_DIR}/Platform/p2piocp.cpp)
     else()
         message(FATAL_ERROR "P2P_IO_BACKEND must be uring or epoll, not '${P2P_IO_BACKEND}'")
     endif()
@@ -175,8 +251,20 @@ else()
     set(TARGETCORE_EC_BACKEND openssl)
 endif()
 
+# TARGETCORE_FIND_OPENSSL=ON takes OpenSSL from find_package(OpenSSL) instead of
+# the fixed TARGETCORE_OPENSSL_ROOT prefix. It is what a package manager needs:
+# the package manager supplies OpenSSL and its licence, so this build neither
+# looks for a private copy nor installs one's licence file.
+if(WIN32)
+    option(TARGETCORE_FIND_OPENSSL
+           "Windows: take OpenSSL from find_package(OpenSSL), not TARGETCORE_OPENSSL_ROOT" OFF)
+endif()
+
 if(TARGETCORE_EC_BACKEND STREQUAL "openssl")
-    if(WIN32)
+    if(WIN32 AND TARGETCORE_FIND_OPENSSL)
+        find_package(OpenSSL REQUIRED)
+        set(_ossl_target OpenSSL::Crypto)
+    elseif(WIN32)
         set(TARGETCORE_OPENSSL_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/x64-windows-static-md
             CACHE PATH "OpenSSL prefix for the Windows P-256 backend (vcpkg x64-windows-static-md)")
         set(_ossl_rel ${TARGETCORE_OPENSSL_ROOT}/lib/libcrypto.lib)
@@ -224,7 +312,7 @@ target_link_libraries(targetcore PRIVATE p2pcng_ec)
 target_compile_features(targetcore PUBLIC cxx_std_23)
 target_include_directories(targetcore PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+    ${MSGCORE_SOURCE_DIR})
 # msgcore is a real, exported dependency: the installed .so/.dll needs the
 # installed libmsgcore beside it to load, and an installed consumer that wants a
 # handle type from Msgcore_c.h needs its header. p2pplatform is NOT -- it is a
@@ -232,7 +320,7 @@ target_include_directories(targetcore PRIVATE
 # $<BUILD_INTERFACE:> (the full reasoning is in Msgcore/CMakeLists.txt beside
 # the identical wrap). The build tree is unchanged either way; only the export
 # is different, and only the export was ever wrong.
-target_link_libraries(targetcore PUBLIC msgcore $<BUILD_INTERFACE:p2pplatform>)
+target_link_libraries(targetcore PUBLIC ${_tc_msgcore} $<BUILD_INTERFACE:p2pplatform>)
 # Where an INSTALLED consumer finds Targetcore_c.h. Empty in the build tree.
 target_include_directories(targetcore INTERFACE $<INSTALL_INTERFACE:include>)
 target_compile_definitions(targetcore PRIVATE Targetcore_EXPORTS _UNICODE UNICODE)
@@ -284,14 +372,26 @@ else()
     # unchanged: BUILD_INTERFACE evaluates to exactly what was there before.
     if(P2P_IO_BACKEND STREQUAL "uring")
         find_package(PkgConfig REQUIRED)
-        pkg_check_modules(LIBURING REQUIRED liburing)
-        target_include_directories(targetcore PRIVATE ${LIBURING_INCLUDE_DIRS})
-        target_link_libraries(targetcore PUBLIC $<BUILD_INTERFACE:${LIBURING_LIBRARIES}>)
+        # The imported target, not ${LIBURING_LIBRARIES}: that variable is the bare
+        # name `uring`, which the linker finds only when liburing is in a system
+        # directory. PkgConfig::LIBURING carries the full path and the include
+        # directory, so a liburing from a package manager's prefix links too.
+        pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing)
+        target_link_libraries(targetcore PUBLIC $<BUILD_INTERFACE:PkgConfig::LIBURING>)
     endif()
 
     # OpenSSL 3 (libcrypto) for P2PCngCrypto_openssl.cpp (§6.2). Required on Linux.
     find_package(OpenSSL REQUIRED)
     target_link_libraries(targetcore PUBLIC $<BUILD_INTERFACE:OpenSSL::Crypto>)
+
+    # When libcrypto or liburing is a STATIC archive (a package manager's default
+    # on Linux), every one of its global symbols would otherwise be re-exported
+    # from libtargetcore.so -- about 1,000 OpenSSL functions -- and could bind
+    # ahead of the OpenSSL a consumer loads itself. Named archives rather than
+    # ALL, so that nothing else this library links changes visibility. No effect
+    # when they are shared libraries.
+    target_link_options(targetcore PRIVATE
+        "LINKER:--exclude-libs,libcrypto.a:libssl.a:liburing.a")
 endif()
 
 # No target_precompile_headers: the legacy TUs #include "stdafx.h" themselves, and a
@@ -315,7 +415,7 @@ if(MSCS_BUILD_STATIC_LIBS)
     target_compile_features(targetcore_static PUBLIC cxx_std_23)
     target_include_directories(targetcore_static PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+        ${MSGCORE_SOURCE_DIR})
     target_link_libraries(targetcore_static PUBLIC msgcore_static p2pplatform)
     # PRIVATE on an archive: its sources and define stay here, its libcrypto
     # reaches whatever links the archive (as $<LINK_ONLY:>), which is what an
@@ -333,8 +433,10 @@ if(MSCS_BUILD_STATIC_LIBS)
             comsuppw$<$<CONFIG:Debug>:d>)
     else()
         target_compile_options(targetcore_static PRIVATE -fpermissive)
-        target_include_directories(targetcore_static PRIVATE ${LIBURING_INCLUDE_DIRS})
-        target_link_libraries(targetcore_static PUBLIC ${LIBURING_LIBRARIES} OpenSSL::Crypto)
+        target_link_libraries(targetcore_static PUBLIC OpenSSL::Crypto)
+        if(TARGET PkgConfig::LIBURING)
+            target_link_libraries(targetcore_static PUBLIC PkgConfig::LIBURING)
+        endif()
     endif()
 
     # ---------------------------------------------------------------------
@@ -355,7 +457,7 @@ if(MSCS_BUILD_STATIC_LIBS)
     target_compile_features(p2p_staticlink PRIVATE cxx_std_23)
     target_include_directories(p2p_staticlink PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+        ${MSGCORE_SOURCE_DIR})
     # Msgcore_STATIC / Targetcore_STATIC arrive from the archives' PUBLIC
     # compile definitions rather than being repeated here, and the consumer
     # #errors out if they are missing -- so a build system that wired the SHARED
@@ -375,7 +477,11 @@ endif()
 # Phase 4: cross-backend crypto KAT ("crypto KATs green both backends").
 # Linux-only — it compiles the self-contained OpenSSL backend TU directly. The Windows CNG
 # backend is exercised by the vcxproj/MscsUnitTests suite instead.
-if(NOT WIN32)
+#
+# Behind TARGETCORE_BUILD_TESTS, like the three p2p_* programs further down: these
+# two compile sources from the MscsUnitTests repository, which a package build
+# does not have.
+if(TARGETCORE_BUILD_TESTS AND NOT WIN32)
     add_executable(crypto_kat
         ${CMAKE_CURRENT_SOURCE_DIR}/../MscsUnitTests/crypto_kat.cpp
         P2PCngCrypto_openssl.cpp
@@ -437,7 +543,7 @@ endif()
 # Targetcore_c.h is still the ONLY header here that a stranger can include. It
 # is the surface the Java/Panama bindings are generated from, and its 101 symbols
 # are exported from the DLL and the .so alike. The C++ headers are deliberately
-# NOT installed: every one of them reaches stdafx.h, which reaches ../Msgcore/Platform,
+# NOT installed: every one of them reaches stdafx.h, which reaches Msgcore's Platform/,
 # so installing them would publish a surface that cannot compile
 # anywhere outside this solution. Shipping a header that cannot be included is
 # worse than shipping none -- which is precisely the mistake the version header
@@ -509,7 +615,7 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
 # Targetcore.dll (plan T1c), so OpenSSL's licence (Apache-2.0) is part of what
 # the binary carries and goes beside it, in its own directory. Linux links the
 # system libcrypto dynamically and ships none of it, as before.
-if(WIN32 AND TARGETCORE_EC_BACKEND STREQUAL "openssl")
+if(WIN32 AND TARGETCORE_EC_BACKEND STREQUAL "openssl" AND NOT TARGETCORE_FIND_OPENSSL)
     install(FILES ${TARGETCORE_OPENSSL_ROOT}/share/openssl/copyright
             DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/licenses/openssl
             RENAME LICENSE)
@@ -551,14 +657,14 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/TargetcoreConfig.cmake
 # to fail in turn. Linux only here: on Windows baseline-check/run_baseline.ps1
 # runs the same file against the DLL that ships.
 # ---------------------------------------------------------------------------
-if(NOT WIN32)
+if(TARGETCORE_BUILD_TESTS AND NOT WIN32)
     add_executable(p2p_outofmemory baseline-check/out_of_memory.cpp)
     target_compile_features(p2p_outofmemory PRIVATE cxx_std_23)
     target_include_directories(p2p_outofmemory PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
+        ${MSGCORE_SOURCE_DIR})
     target_compile_options(p2p_outofmemory PRIVATE -fpermissive)
-    target_link_libraries(p2p_outofmemory PRIVATE targetcore msgcore)
+    target_link_libraries(p2p_outofmemory PRIVATE targetcore ${_tc_msgcore})
     add_test(NAME p2p_outofmemory COMMAND p2p_outofmemory)
     set_tests_properties(p2p_outofmemory PROPERTIES TIMEOUT 300)
 endif()
@@ -569,23 +675,25 @@ endif()
 #
 # Here and not in MscsUnitTests, so that the fix and its test are one change.
 # ---------------------------------------------------------------------------
-add_executable(p2p_windowswap swap-check/window_swap.cpp)
-target_compile_features(p2p_windowswap PRIVATE cxx_std_23)
-target_include_directories(p2p_windowswap PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
-target_link_libraries(p2p_windowswap PRIVATE targetcore msgcore)
-add_test(NAME p2p_windowswap COMMAND p2p_windowswap)
-set_tests_properties(p2p_windowswap PROPERTIES TIMEOUT 120)
-if(WIN32)
-    target_compile_definitions(p2p_windowswap PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
-    target_link_libraries(p2p_windowswap PRIVATE
-        ws2_32 MsWsock Propsys comsuppw$<$<CONFIG:Debug>:d>)
-    # The DLLs are in their own build directories, not beside the program
-    set_tests_properties(p2p_windowswap PROPERTIES ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:$<TARGET_FILE_DIR:msgcore>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
-else()
-    target_compile_options(p2p_windowswap PRIVATE -fpermissive)
+if(TARGETCORE_BUILD_TESTS)
+    add_executable(p2p_windowswap swap-check/window_swap.cpp)
+    target_compile_features(p2p_windowswap PRIVATE cxx_std_23)
+    target_include_directories(p2p_windowswap PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${MSGCORE_SOURCE_DIR})
+    target_link_libraries(p2p_windowswap PRIVATE targetcore ${_tc_msgcore})
+    add_test(NAME p2p_windowswap COMMAND p2p_windowswap)
+    set_tests_properties(p2p_windowswap PROPERTIES TIMEOUT 120)
+    if(WIN32)
+        target_compile_definitions(p2p_windowswap PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
+        target_link_libraries(p2p_windowswap PRIVATE
+            ws2_32 MsWsock Propsys comsuppw$<$<CONFIG:Debug>:d>)
+        # The DLLs are in their own build directories, not beside the program
+        set_tests_properties(p2p_windowswap PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:${_tc_msgcore}>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
+    else()
+        target_compile_options(p2p_windowswap PRIVATE -fpermissive)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -593,24 +701,26 @@ endif()
 # they returned 0.
 # spawn-check/spawn_pump.cpp says what it covers.
 # ---------------------------------------------------------------------------
-add_executable(p2p_spawnpump spawn-check/spawn_pump.cpp)
-target_compile_features(p2p_spawnpump PRIVATE cxx_std_23)
-target_include_directories(p2p_spawnpump PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Msgcore)
-target_link_libraries(p2p_spawnpump PRIVATE targetcore msgcore)
-add_test(NAME p2p_spawnpump COMMAND p2p_spawnpump)
-# Labelled so that sanitizers.yml runs it: only TSan sees the race it covers
-set_tests_properties(p2p_spawnpump PROPERTIES TIMEOUT 120 LABELS security)
-if(WIN32)
-    target_compile_definitions(p2p_spawnpump PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
-    target_link_libraries(p2p_spawnpump PRIVATE
-        ws2_32 MsWsock Propsys comsuppw$<$<CONFIG:Debug>:d>)
-    # The DLLs are in their own build directories, not beside the program
-    set_tests_properties(p2p_spawnpump PROPERTIES ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:$<TARGET_FILE_DIR:msgcore>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
-else()
-    target_compile_options(p2p_spawnpump PRIVATE -fpermissive)
+if(TARGETCORE_BUILD_TESTS)
+    add_executable(p2p_spawnpump spawn-check/spawn_pump.cpp)
+    target_compile_features(p2p_spawnpump PRIVATE cxx_std_23)
+    target_include_directories(p2p_spawnpump PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${MSGCORE_SOURCE_DIR})
+    target_link_libraries(p2p_spawnpump PRIVATE targetcore ${_tc_msgcore})
+    add_test(NAME p2p_spawnpump COMMAND p2p_spawnpump)
+    # Labelled so that sanitizers.yml runs it: only TSan sees the race it covers
+    set_tests_properties(p2p_spawnpump PROPERTIES TIMEOUT 120 LABELS security)
+    if(WIN32)
+        target_compile_definitions(p2p_spawnpump PRIVATE WIN32 _WINDOWS _UNICODE UNICODE)
+        target_link_libraries(p2p_spawnpump PRIVATE
+            ws2_32 MsWsock Propsys comsuppw$<$<CONFIG:Debug>:d>)
+        # The DLLs are in their own build directories, not beside the program
+        set_tests_properties(p2p_spawnpump PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:${_tc_msgcore}>;PATH=path_list_prepend:$<TARGET_FILE_DIR:targetcore>")
+    else()
+        target_compile_options(p2p_spawnpump PRIVATE -fpermissive)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -705,8 +815,15 @@ endif()
 # one test whose subject is the sanitiser configuration rather than the install
 # tree. `ctest -L security` never selected it either way (it carries no label),
 # so this only changes what a bare `ctest` does on a sanitiser build directory.
+#
+# NOT REGISTERED in a standalone build either: it stages BUILD_DIR, which there
+# holds Targetcore alone, and the gate requires the sibling runtime in the same
+# prefix. A package manager runs its own post-install checks.
 string(FIND "${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" "sanitize" _p2p_san)
-if(_p2p_san GREATER -1)
+if(TARGETCORE_STANDALONE)
+    message(STATUS "p2p_installtree: NOT registered -- standalone build; the "
+                   "gate needs Msgcore staged from the same build tree.")
+elseif(_p2p_san GREATER -1)
     message(STATUS "p2p_installtree: NOT registered -- this tree is built with "
                    "sanitizers and the install consumer is not. See the note in "
                    "Targetcore/CMakeLists.txt.")

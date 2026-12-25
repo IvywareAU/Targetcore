@@ -610,20 +610,39 @@ configuration, and there are eight of those, not four).
 > by `Msgcore_EXT P2Piomage_Alloc`; `PrepareP2Piomage()` is inherited, and its call sites are
 > commented `// Mandatory`. Msgcore defines the frame; Targetcore encrypts and moves it.
 
-**2 · Compile-time — the `Platform` shim, hardcoded in `stdafx.h`**
+**2 · Compile-time — the `Platform` shim, included from `stdafx.h`**
 
-Not in the project file at all. `stdafx.h:32` and `:38`:
+`stdafx.h` includes two shim headers, and `P2PeerioShmState.h` a third (`Platform/p2pshm.h`):
 
 ```cpp
-#include "../Msgcore/Platform/platform.h"   // Win32: passthrough to WinSock2/ws2tcpip/mswsock/windows
-#include "../Msgcore/Platform/mfcshim.h"    // Linux: __super, ASSERT
+#include "Platform/platform.h"   // Win32: passthrough to WinSock2/ws2tcpip/mswsock/windows
+#include "Platform/mfcshim.h"    // Linux: __super, ASSERT
 ```
 
-An explicit relative path out of the project directory, on **both** platforms. Every TU includes
-`stdafx.h`, so `..\Msgcore\Platform` is as mandatory as `..\Msgcore` — and invisible to anyone
-reading only the `.vcxproj`. Since the shim moved inside Msgcore this is no longer a *separate*
-checkout, only a separate include: binding 1 already puts `..\Msgcore` on the include path, and
-this path reaches through the same directory it names.
+Every TU includes `stdafx.h`, on **both** platforms, so the shim is as mandatory as the Msgcore
+headers. It resolves through the same include directory as binding 1: `..\Msgcore` in the
+`.vcxproj`, `MSGCORE_SOURCE_DIR` in CMake. Until the standalone build these were
+`"../Msgcore/Platform/..."`, relative to `stdafx.h` itself, which fixed the sibling's location
+and so could not work in a package build.
+
+**Standalone build.** `CMakeLists.txt` also configures on its own, outside the solution, which is
+what a package build (a vcpkg port) uses. It takes Msgcore from two places: an installed
+Msgcore through `find_package(Msgcore)`, and the Msgcore source tree at `MSGCORE_SOURCE_DIR`
+(default `../Msgcore`) for the private headers and the shim. The two must be the same version,
+and the configure step stops if they are not.
+
+```text
+cmake -S Targetcore -B build -DCMAKE_PREFIX_PATH=<Msgcore install prefix> -DMSGCORE_SOURCE_DIR=<Msgcore source>
+```
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `MSGCORE_SOURCE_DIR` | `../Msgcore` | Msgcore source tree, in both modes |
+| `TARGETCORE_BUILD_TESTS` | `ON` in the solution, `OFF` standalone | Builds `crypto_kat`, `seal_interop`, `p2p_outofmemory`, `p2p_windowswap` and `p2p_spawnpump`; needs `Msgcore` and `MscsUnitTests` as siblings |
+| `TARGETCORE_FIND_OPENSSL` | `OFF` | Windows: OpenSSL from `find_package(OpenSSL)` instead of `TARGETCORE_OPENSSL_ROOT` |
+
+On Linux the configure step runs Msgcore's `gen_wincompat.sh`, which writes into the Msgcore
+source tree, so two configure steps that share that tree must not run at the same time.
 
 **3 · Link-time and run-time — `Msgcore.lib` / `Msgcore.dll`**
 

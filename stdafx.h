@@ -46,9 +46,11 @@
 // physical p2ptypes.h on one include path is what ended the previous vendored
 // arrangement, and Targetcore already depends on Msgcore for everything else.
 //
-// A quoted include resolves relative to THIS file first, so "../Msgcore/Platform/..."
-// needs no -I of its own -- though Targetcore(2026).vcxproj does carry ..\Msgcore in
-// AdditionalIncludeDirectories, in all eight configurations, for the Msgcore headers.
+// "Platform/..." resolves through the Msgcore directory on the include path, the same
+// one the Msgcore headers come through: Targetcore(2026).vcxproj carries ..\Msgcore in
+// AdditionalIncludeDirectories in all eight configurations, and CMakeLists.txt adds
+// MSGCORE_SOURCE_DIR. It was "../Msgcore/Platform/...", relative to THIS file, until the
+// standalone build: a package build has the Msgcore source somewhere else.
 //
 // p2psvc.h is the one shim header Msgcore never pulls: platform.h does not include it,
 // and it arrives only through P2PeerService.h's #include <WinSvc.h>, which on Linux
@@ -56,10 +58,10 @@
 // layer rather than in a Targetcore-local platform directory, because splitting it out
 // would put its own #include "p2ptypes.h" on the far side of a repository boundary and
 // would need gen_wincompat.sh to emit forwarders into two trees.
-#include "../Msgcore/Platform/platform.h"
+#include "Platform/platform.h"
 
 #ifndef _WIN32
-#include "../Msgcore/Platform/mfcshim.h"   // CObject and ASSERT on Linux
+#include "Platform/mfcshim.h"   // CObject and ASSERT on Linux
 #endif // _WIN32
 
 // TODO: reference additional headers your program requires here

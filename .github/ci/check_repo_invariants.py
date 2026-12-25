@@ -91,8 +91,12 @@ DOCUMENTED_VCXPROJ_ONLY = {"stdafx.cpp"}
 # or the epoll one (p2piocp_epoll.cpp), and a build compiles exactly one. Still one
 # sibling repository and one role -- the p2p_iocp_* hooks -- so the coupling did not
 # widen; the alternatives are read from the set(TARGETCORE_IOCP_SOURCE ...) blocks.
-EXPECTED_SIBLING_SOURCES = {"../Msgcore/Platform/p2piocp.cpp",
-                            "../Msgcore/Platform/p2piocp_epoll.cpp"}
+#
+# The spelling changed with the standalone build: the sibling is reached through
+# MSGCORE_SOURCE_DIR, which defaults to ../Msgcore, so that a package build can
+# point it at a Msgcore source tree somewhere else. Same two sources, same role.
+EXPECTED_SIBLING_SOURCES = {"${MSGCORE_SOURCE_DIR}/Platform/p2piocp.cpp",
+                            "${MSGCORE_SOURCE_DIR}/Platform/p2piocp_epoll.cpp"}
 
 REQUIRED_FILES = [
     "LICENSE",       # Apache-2.0, referenced from Readme.md "License"
