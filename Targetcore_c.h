@@ -14,7 +14,8 @@
 // permissions and limitations under the License.
 //
 // Targetcore_c.h  –  extern "C" wrapper for Java Panama FFI
-// Exposes: P2Paddr, P2PeerMsg, P2PeerConWsa, P2PeerConPipe, P2PeerHub
+// Exposes: P2Paddr, P2PeerMsg, P2PeerConWsa, P2PeerConPipe, P2PeerCon232,
+//          P2PeerConDmx, P2PeerHub
 // String convention: all TCHAR/wchar_t strings are wchar_t* (Windows UNICODE build).
 // Ownership: strings returned by getters point to internal C++ object storage;
 //            they are valid only while the owning handle is alive.
@@ -91,7 +92,9 @@ typedef void* P2PAddrHandle;
 typedef void* P2PeerMsgHandle;
 typedef void* P2PeerConWsaHandle;
 typedef void* P2PeerConPipeHandle;
-typedef void* P2PeerConHandle;          // either of the two above
+typedef void* P2PeerCon232Handle;
+typedef void* P2PeerConDmxHandle;
+typedef void* P2PeerConHandle;          // any of the four above
 typedef void* P2PeerHubHandle;
 
 // ── Lifecycle (P2Pmsg environment) ────────────────────────────────────────────
@@ -296,6 +299,62 @@ P2PC_API int                 p2peerconpipe_set_sddl        (P2PeerConPipeHandle 
 // Only for a connection that was never posted, or whose post answered 0.
 P2PC_API void                p2peerconpipe_destroy         (P2PeerConPipeHandle h);
 
+// ── P2PeerCon232 ──────────────────────────────────────────────────────────────
+// An RS-232 serial line between two hubs. Added in 4.1.0. Make a connection at
+// each end of the line, then give it to that end's hub:
+//
+//   p2peerhub_post_con(server, p2peercon232_service_factory_u8("App.*",      1), 0);
+//   p2peerhub_post_con(client, p2peercon232_client_factory_u8 ("App.Server", 1), 0);
+//
+// comPort is the number in the port's name: 1 is COM1. Zero and below are
+// refused with NULL. In the Linux build COM<n> is /dev/ttyS<n-1>, unless the
+// environment variable P2P_COM<n> names another device when the port is opened:
+// P2P_COM1=/dev/ttyUSB0 for a USB adapter.
+//
+// THE LINE IS ALWAYS 115200 baud, 8 data bits, no parity, 1 stop bit, no flow
+// control. Both ends must be Targetcore: the line carries its login and message
+// frames, so this is not a way to exchange raw bytes with a serial device.
+//
+// THE PORT IS OPENED LATER, on the hub's thread. A 1 from p2peerhub_post_con
+// means the hub took the connection, not that the port exists. A client that
+// cannot open its port tries again every 20 seconds. A service that cannot is
+// dropped: post a new one once the port is there.
+//
+// A SERIAL LINE DOES NOT SAY WHEN THE OTHER END GOES. A client program can stop
+// and start again, and the service takes its new login. A service program cannot:
+// the client still counts itself logged in, the restarted service refuses its
+// first message, and that hub does not listen on the port again. To recover,
+// destroy the hubs at both ends and start them again, the service first.
+//
+// A serial line is trust class 0 (wire), which p2peerhub_set_link_policy cannot
+// open: give both hubs keys, or call p2peerhub_require_auth(hub, 0) at both ends.
+P2PC_API P2PeerCon232Handle  p2peercon232_client_factory   (const wchar_t* strThatAddr,
+                                                            short          comPort);
+P2PC_API P2PeerCon232Handle  p2peercon232_service_factory  (const wchar_t* strThatAddr,
+                                                            short          comPort);
+// Only for a connection that was never posted, or whose post answered 0.
+P2PC_API void                p2peercon232_destroy          (P2PeerCon232Handle h);
+
+// ── P2PeerConDmx ──────────────────────────────────────────────────────────────
+// DMX here is Direct Memory eXchange: two hubs in ONE process, with messages
+// handed over as pointers. It is NOT the DMX512 lighting protocol, and nothing in
+// this library speaks that. Added in 4.1.0.
+//
+//   p2peerhub_post_con(server, p2peercondmx_service_factory_u8("App.*",      "MyApp"), 0);
+//   p2peerhub_post_con(client, p2peercondmx_client_factory_u8 ("App.Server", "MyApp"), 0);
+//
+// serviceName is any non-empty name; the client finds the service in this process
+// that has the same one. An empty name is refused with NULL.
+//
+// The link is trust class 2 (in-process), so p2peerhub_set_link_policy(hub, 2, 1)
+// at both hubs lets it skip the login keys without opening any other link.
+P2PC_API P2PeerConDmxHandle  p2peercondmx_client_factory   (const wchar_t* strThatAddr,
+                                                            const wchar_t* serviceName);
+P2PC_API P2PeerConDmxHandle  p2peercondmx_service_factory  (const wchar_t* strThatAddr,
+                                                            const wchar_t* serviceName);
+// Only for a connection that was never posted, or whose post answered 0.
+P2PC_API void                p2peercondmx_destroy          (P2PeerConDmxHandle h);
+
 // ── P2PeerHub ─────────────────────────────────────────────────────────────────
 // p2peerhub_destroy closes the hub before it frees it, so a caller that spawned
 // one does NOT have to call p2peerhub_close_hub first. That is this binding
@@ -331,7 +390,8 @@ P2PC_API void*              p2peerhub_spawn_hub      (P2PeerHubHandle h);
 P2PC_API void               p2peerhub_close_hub      (P2PeerHubHandle h);
 P2PC_API void               p2peerhub_pause_hub      (P2PeerHubHandle h);
 P2PC_API void               p2peerhub_wakeup_hub     (P2PeerHubHandle h);
-// con is a P2PeerConWsaHandle or a P2PeerConPipeHandle.
+// con is a P2PeerConWsaHandle, P2PeerConPipeHandle, P2PeerCon232Handle or
+// P2PeerConDmxHandle.
 // PostP2PeerCon passes ownership of the connection to the hub -- but only on a 1
 // return. A 0 is a refusal taken BEFORE the hub accepted it (hub not running, or
 // a connection with that address already posted), so the connection is still
@@ -705,6 +765,16 @@ P2PC_API P2PeerConPipeHandle p2peerconpipe_service_factory_u8(const char* strTha
                                                               const char* pipeName);
 P2PC_API int                 p2peerconpipe_set_sddl_u8       (P2PeerConPipeHandle h,
                                                               const char* sddl);
+
+// P2PeerCon232
+P2PC_API P2PeerCon232Handle  p2peercon232_client_factory_u8  (const char* strThatAddr, short comPort);
+P2PC_API P2PeerCon232Handle  p2peercon232_service_factory_u8 (const char* strThatAddr, short comPort);
+
+// P2PeerConDmx
+P2PC_API P2PeerConDmxHandle  p2peercondmx_client_factory_u8  (const char* strThatAddr,
+                                                              const char* serviceName);
+P2PC_API P2PeerConDmxHandle  p2peercondmx_service_factory_u8 (const char* strThatAddr,
+                                                              const char* serviceName);
 
 // P2PeerHub
 P2PC_API P2PeerHubHandle p2peerhub_create_u8     (const char* strAddr);

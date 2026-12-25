@@ -25,6 +25,8 @@
 #include "P2PeerCon.h"
 #include "P2PeerConWsa.h"
 #include "P2PeerConPipe.h"
+#include "P2PeerCon232.h"
+#include "P2PeerConDmx.h"
 #include "P2PeerHub.h"
 #include "P2Pwin32.h"        // StartupP2Pmsg / CleanupP2Pmsg (P2Pmsg environment)
 // The version first: an older Msgcore has no P2PString, and the errors that
@@ -87,6 +89,8 @@ enum P2PhandleKind_e
     P2PhandleKind_Msg,
     P2PhandleKind_Wsa,
     P2PhandleKind_Pipe,
+    P2PhandleKind_232,
+    P2PhandleKind_Dmx,
     P2PhandleKind_Hub,
     // A message the pump owns, lent to a message sink for one call: readable
     // through msg(), but destroy and post take P2PhandleKind_Msg only
@@ -146,6 +150,8 @@ static inline P2PeerMsg*    msg (P2PeerMsgHandle     h) { return P2PhandleIs(h, 
 static inline P2PeerMsg*    owned_msg(P2PeerMsgHandle h) { return P2PhandleIs(h, P2PhandleKind_Msg)  ? static_cast<P2PeerMsg*>(h)    : nullptr; }
 static inline P2PeerConWsa* wsa (P2PeerConWsaHandle  h) { return P2PhandleIs(h, P2PhandleKind_Wsa)  ? static_cast<P2PeerConWsa*>(h) : nullptr; }
 static inline P2PeerConPipe* pipe_con(P2PeerConPipeHandle h) { return P2PhandleIs(h, P2PhandleKind_Pipe) ? static_cast<P2PeerConPipe*>(h) : nullptr; }
+static inline P2PeerCon232* con232(P2PeerCon232Handle h) { return P2PhandleIs(h, P2PhandleKind_232)  ? static_cast<P2PeerCon232*>(h) : nullptr; }
+static inline P2PeerConDmx* dmx (P2PeerConDmxHandle  h) { return P2PhandleIs(h, P2PhandleKind_Dmx)  ? static_cast<P2PeerConDmx*>(h) : nullptr; }
 static inline P2PeerHub*    hub (P2PeerHubHandle     h) { return P2PhandleIs(h, P2PhandleKind_Hub)  ? static_cast<P2PeerHub*>(h)    : nullptr; }
 
 // UTF-8 conversion for the _u8 sink. Targetcore_c_u8.cpp's WtoU8() cannot serve
@@ -872,6 +878,84 @@ void p2peerconpipe_destroy(P2PeerConPipeHandle h)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// P2PeerCon232
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A port number below 1 names no device. The class takes it and fails on the hub's
+// thread, where a C caller cannot see the answer, so it is refused here.
+P2PeerCon232Handle p2peercon232_client_factory(const wchar_t* strThatAddr,
+                                               short          comPort)
+{
+    if (!strThatAddr || comPort < 1) return nullptr;
+    P2PeerCon232* p = nullptr;
+    try
+    {
+        p = P2PeerCon232::ClientFactory(strThatAddr, comPort);
+        return P2PhandleAdd(p, P2PhandleKind_232);
+    }
+    catch (...) { delete p; return nullptr; }
+}
+
+P2PeerCon232Handle p2peercon232_service_factory(const wchar_t* strThatAddr,
+                                                short          comPort)
+{
+    if (!strThatAddr || comPort < 1) return nullptr;
+    P2PeerCon232* p = nullptr;
+    try
+    {
+        p = P2PeerCon232::ServiceFactory(strThatAddr, comPort);
+        return P2PhandleAdd(p, P2PhandleKind_232);
+    }
+    catch (...) { delete p; return nullptr; }
+}
+
+void p2peercon232_destroy(P2PeerCon232Handle h)
+{
+    P2PeerCon232* p = con232(h);
+    if (!p || !P2PhandleForget(h, P2PhandleKind_232)) return;
+    try         { delete p; }
+    catch (...) { }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P2PeerConDmx (Direct Memory eXchange: in-process, not DMX512)
+// ─────────────────────────────────────────────────────────────────────────────
+
+P2PeerConDmxHandle p2peercondmx_client_factory(const wchar_t* strThatAddr,
+                                               const wchar_t* serviceName)
+{
+    if (!strThatAddr || !serviceName || !*serviceName) return nullptr;
+    P2PeerConDmx* p = nullptr;
+    try
+    {
+        p = P2PeerConDmx::ClientFactory(strThatAddr, serviceName);
+        return P2PhandleAdd(p, P2PhandleKind_Dmx);
+    }
+    catch (...) { delete p; return nullptr; }
+}
+
+P2PeerConDmxHandle p2peercondmx_service_factory(const wchar_t* strThatAddr,
+                                                const wchar_t* serviceName)
+{
+    if (!strThatAddr || !serviceName || !*serviceName) return nullptr;
+    P2PeerConDmx* p = nullptr;
+    try
+    {
+        p = P2PeerConDmx::ServiceFactory(strThatAddr, serviceName);
+        return P2PhandleAdd(p, P2PhandleKind_Dmx);
+    }
+    catch (...) { delete p; return nullptr; }
+}
+
+void p2peercondmx_destroy(P2PeerConDmxHandle h)
+{
+    P2PeerConDmx* p = dmx(h);
+    if (!p || !P2PhandleForget(h, P2PhandleKind_Dmx)) return;
+    try         { delete p; }
+    catch (...) { }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // P2PeerHub
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1245,6 +1329,8 @@ int p2peerhub_post_con(P2PeerHubHandle h,
     P2PhandleKind_e eKind = P2PhandleKind_Wsa;
     P2PeerCon*      pCon  = wsa(con);
     if (!pCon) { eKind = P2PhandleKind_Pipe; pCon = pipe_con(con); }
+    if (!pCon) { eKind = P2PhandleKind_232;  pCon = con232(con); }
+    if (!pCon) { eKind = P2PhandleKind_Dmx;  pCon = dmx(con); }
     if (!p || !pCon) return 0;
 
     // The reference is what makes the published contract true. PostP2PeerCon
