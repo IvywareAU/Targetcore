@@ -8,6 +8,7 @@
     <license type="expression">Apache-2.0</license>
     <projectUrl>https://ivyware.com.au/</projectUrl>
     <readme>README.md</readme>
+    <icon>icon.png</icon>
     <description>Message-routing kernel for native Windows projects: hubs, routing and transports through a flat C API. x64, Debug and Release.</description>
     <copyright>Copyright 2000-2026 Ivyware Pty Ltd, Khrustal &amp; Mann</copyright>
     <tags>native C C++ messaging message-routing hub</tags>
@@ -17,6 +18,7 @@
   </metadata>
   <files>
     <file src="stage\README.md" target="" />
+    <file src="icon.png" target="" />
     <file src="stage\licenses\**" target="licenses" />
     <file src="stage\include\**" target="build\native\include" />
     <file src="stage\x64\**" target="build\native\x64" />
