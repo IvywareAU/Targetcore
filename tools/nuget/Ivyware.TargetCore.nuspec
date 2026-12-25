@@ -9,9 +9,9 @@
     <projectUrl>https://ivyware.com.au/</projectUrl>
     <readme>README.md</readme>
     <icon>icon.png</icon>
-    <description>Peer-to-peer networking and messaging library for native C and C++ on Windows. Give each hub an address, and Targetcore routes messages between threads, processes and machines over TCP sockets (IPv4 and IPv6), with priority message queues and no separate broker. Hubs require authentication by default, and message bodies can be encrypted end to end. Flat C API for Visual Studio projects: headers, import library and DLLs for x64, Debug and Release.</description>
+    <description>Peer-to-peer networking and messaging library for native C and C++ on Windows. Message routing between threads, processes and machines: give each hub an address, and Targetcore routes messages to it over TCP sockets (IPv4 and IPv6), with priority message queues and no separate broker. Hubs require authentication by default, and message bodies can be encrypted end to end. Flat C API for Visual Studio projects: headers, import library and DLLs for x64, Debug and Release.</description>
     <copyright>Copyright 2000-2026 Ivyware Pty Ltd, Khrustal &amp; Mann</copyright>
-    <tags>native nativepackage C C++ cpp windows networking network tcp sockets socket peer-to-peer p2p messaging message-routing message-queue ipc encryption middleware hub</tags>
+    <tags>native nativepackage C C++ cpp windows networking network tcp sockets socket peer-to-peer peer to p2p messaging message message-routing routing message-queue queue ipc encryption middleware hub</tags>
     <dependencies>
       <dependency id="Ivyware.Msgcore" version="$msgcore$" />
     </dependencies>
