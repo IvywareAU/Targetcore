@@ -46,7 +46,9 @@
 # After the release, for a pushed tag that is not a preview, it starts
 #   * nuget.yml, which publishes Ivyware.TargetCore with the Msgcore version in
 #     tools/nuget/msgcore-version.txt. Pushing the tag is the approval for that;
-#   * update.yml in IvywareAU/vcpkg-registry, which moves the vcpkg port.
+#   * update.yml in IvywareAU/vcpkg-registry, which moves the vcpkg port;
+#   * update.yml in IvywareAU/TargetcoreNode, which opens a pull request for the
+#     npm packages. Merging that one publishes them.
 #
 # To backfill or retry a tag, run it by hand (workflow_dispatch) with the tag.
 # =============================================================================
@@ -232,10 +234,10 @@ jobs:
           gh workflow run nuget.yml -f tag="$TAG" -f version="$version" \
              -f msgcore_tag="v$msgcore" -f msgcore_version="$msgcore" -f publish="$PUBLISH"
 
-  # Another repository, so it takes the release app's token. With test_packages it
+  # Other repositories, so it takes the release app's token. With test_packages it
   # only signs in, which shows that the app is set up, and starts nothing.
   vcpkg:
-    name: start the vcpkg update
+    name: start the vcpkg and npm updates
     needs: release
     if: ${{ !contains(inputs.tag || github.ref_name, '-') && (github.event_name == 'push' || inputs.test_packages) }}
     runs-on: ubuntu-24.04
@@ -256,7 +258,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: vcpkg-registry
+          repositories: vcpkg-registry,TargetcoreNode
           permission-actions: write
       - name: start the vcpkg update
         if: env.APP != '' && github.event_name == 'push'
@@ -264,3 +266,9 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           gh workflow run update.yml -R IvywareAU/vcpkg-registry -f library=targetcore -f version="${TAG#v}"
+      - name: start the npm update
+        if: ${{ !cancelled() && steps.app.outputs.token != '' && github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh workflow run update.yml -R IvywareAU/TargetcoreNode -f library=targetcore -f version="${TAG#v}"
