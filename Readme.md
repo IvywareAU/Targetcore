@@ -34,6 +34,7 @@
   - [Addressing](#addressing)
   - [Priorities](#priorities)
   - [Security](#security)
+- [Install with vcpkg](#install-with-vcpkg)
 - [Requirements](#requirements)
 - [Supported platforms](#supported-platforms)
 - [Building](#building)
@@ -363,6 +364,20 @@ report a vulnerability privately.
 
 See **[THREAT_MODEL.md](THREAT_MODEL.md)** for the analysis behind that posture — the adversaries
 each protection answers, what is deliberately out of scope and why, and the gaps the mapping found.
+
+---
+
+## Install with vcpkg
+
+On Windows x86 and x64 and Linux x64, [vcpkg](https://vcpkg.io) can download and build Targetcore and Msgcore
+for you. The package is `ivyware-targetcore`, from
+[Ivyware's vcpkg registry](https://github.com/IvywareAU/vcpkg-registry#install); the steps are there.
+It installs the flat C API as a shared library. Then, in CMake:
+
+```cmake
+find_package(Targetcore CONFIG REQUIRED)
+target_link_libraries(app PRIVATE Targetcore::targetcore)
+```
 
 ---
 
