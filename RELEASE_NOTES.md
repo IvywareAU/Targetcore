@@ -5,7 +5,9 @@ including the ones before this file existed, is kept in `Targetcore_version.h`.
 
 ## 4.2.0
 
-Not released yet. The C API grows and nothing in it is removed or changed.
+A minor release: the C API grows and nothing in it is removed or changed. It also fixes a memory
+error that a logged-in peer could cause, so upgrade if you accept connections from others. It needs
+Msgcore 5.0.0 or later. Every wire format is the same, and no program needs a rebuild.
 
 - **Serial lines and in-process links in the C API.** `p2peercon232_client_factory` and
   `p2peercon232_service_factory` connect two hubs over an RS-232 port, by COM number;
