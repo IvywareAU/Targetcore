@@ -1,0 +1,76 @@
+# Copyright © 2026 Khrustal & Mann
+#              MELBOURNE, VICTORIA, AUSTRALIA, 3000
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+# implied. See the License for the specific language governing
+# permissions and limitations under the License.
+#
+# =============================================================================
+# msgcore-update -- the pull request that moves the packages to a new Msgcore.
+#
+# The NuGet package pins one exact Msgcore version, so users get a new Msgcore
+# only from a new Targetcore release. Msgcore's release.yml starts this; it can
+# also be started by hand. Nothing is published: merge the pull request, then tag
+# the release as usual.
+# =============================================================================
+
+name: msgcore-update
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Msgcore version, e.g. 5.0.2"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  update:
+    name: open the pull request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The app's token, because GitHub does not start the checks of a branch
+      # pushed with the workflow's own token.
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # With the tags, which say whether master's version is already released.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - name: update and open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          set -euo pipefail
+          title="$(python3 .github/ci/msgcore_update.py "$VERSION")"
+          git config user.name "$BOT"
+          git config user.email "$BOT@users.noreply.github.com"
+          git switch -c "msgcore-$VERSION"
+          git commit -am "$title"
+          git push -u origin HEAD
+          gh pr create --title "$title" --body "Msgcore $VERSION is released, and the NuGet package pins one exact Msgcore version. Merge this, then push the version tag to release Targetcore with it."
