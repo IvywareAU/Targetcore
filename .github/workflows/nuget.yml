@@ -145,9 +145,10 @@ jobs:
           dotnet pack pack.csproj --no-build "-p:PkgVersion=$env:MSGCORE_VERSION" -o "$env:GITHUB_WORKSPACE\feed"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      # The tag's own test program: a newer one may call functions the tag lacks.
       - name: Install the package in a new project and run it
         run: |
-          ./pack/tools/nuget/test.ps1 -Version $env:VERSION -MsgcoreVersion $env:MSGCORE_VERSION -Feed "$env:GITHUB_WORKSPACE\feed" -Work "$env:RUNNER_TEMP\smoketest"
+          ./pack/tools/nuget/test.ps1 -Version $env:VERSION -MsgcoreVersion $env:MSGCORE_VERSION -Feed "$env:GITHUB_WORKSPACE\feed" -Work "$env:RUNNER_TEMP\smoketest" -Source "$env:GITHUB_WORKSPACE\src\Targetcore\install-check\consumer.c"
 
       - name: Keep the package
         uses: actions/upload-artifact@v7
