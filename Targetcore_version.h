@@ -58,6 +58,25 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.2.0.0, a MINOR on 4.1.0: the flat C surface grew from 116 to 128 symbols
+//  and none moved. Needs Msgcore 5.0.0 or later. No wire change, and no C++
+//  class changed size.
+//
+//  SERIAL AND IN-PROCESS LINKS FROM C. p2peercon232_* and p2peercondmx_*: a
+//  client and a service factory each, with _u8 twins, and a destroy. The line is
+//  115200 baud, 8N1. DMX is Direct Memory eXchange, not DMX512.
+//
+//  WHAT BECAME OF A CONNECTION. p2peerhub_set_con_sink and its _u8 twin report
+//  LISTENING, OPEN, CLOSED and FAILED on the hub's thread. Until now a C caller
+//  learned only that p2peerhub_post_con had taken the connection.
+//
+//  A PUMP FORGETS A MESSAGE ONCE IT IS RELEASED. After an inline dispatch, or a
+//  batch stopped at its cap, the pump's current message was a released one, and
+//  dropping a connection then read it (CheckP2PmsgPumpState). A logged-in peer
+//  could cause it. Since 3.0.0.
+//
+//  BELOW IS THE 4.1.0 RATIONALE.
+//
 //  4.1.0.0, a MINOR on 4.0.2: the flat C surface grew from 109 to 116 symbols
 //  and none moved. Needs Msgcore 5.0.0 or later. No wire change.
 //
@@ -1138,24 +1157,24 @@
 //  message does not report a mismatch, it parses garbage. Releasing 3.1.1
 //  neither freezes that image nor makes it safe to change.
 #define TARGETCORE_VERSION_MAJOR  4
-#define TARGETCORE_VERSION_MINOR  1
+#define TARGETCORE_VERSION_MINOR  2
 #define TARGETCORE_VERSION_PATCH  0
 #define TARGETCORE_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define TARGETCORE_VERSION_COMMAS 4,1,0,0
+#define TARGETCORE_VERSION_COMMAS 4,2,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "TARGETCORE_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define TARGETCORE_VERSION_STRING "4.1.0.0"
+#define TARGETCORE_VERSION_STRING "4.2.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04010000 is 4.1.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
+//  0x04020000 is 4.2.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD -- one
 //  byte each.
-#define TARGETCORE_VERSION_HEX    0x04010000
+#define TARGETCORE_VERSION_HEX    0x04020000
 
 //  Fixed identity strings shared by the resource and any consumer that wants
 //  to display provenance.
@@ -1171,7 +1190,7 @@
 //  narrow spelling the resource compiler wants. Spelled out for the same
 //  reason as TARGETCORE_VERSION_STRING - no stringising, nothing to drift
 //  silently. Not available to rc.exe, which has no L"" in a VALUE statement.
-#define TARGETCORE_VERSION_STRINGW L"4.1.0.0"
+#define TARGETCORE_VERSION_STRINGW L"4.2.0.0"
 
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.
